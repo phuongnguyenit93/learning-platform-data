@@ -1,4 +1,4 @@
-# Async Variants and Explicit Executor Selection in CompletableFuture
+# Async Suffix Variants and Explicit Executor Selection
 
 **CompletableFuture** lets you chain multiple asynchronous stages into a pipeline: generating data, transforming results, calling additional services, combining branches, handling errors, and returning a final result. What matters in **Spring Framework - concurrency** is not just writing a method ending in **Async**, but also answering: **which stage runs where, which executor receives the work, when does it run immediately on the current thread, and how does that choice affect application resources?**
 

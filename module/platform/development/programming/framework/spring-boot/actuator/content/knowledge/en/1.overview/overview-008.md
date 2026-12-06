@@ -1,4 +1,4 @@
-# Roadmap from Health Checks to Observing a Running Application
+# Learning path from health checks to full runtime observability
 
 You have called `/actuator/health` and seen the application return `UP`. That is a useful starting point: the application now provides a health signal that external tools can read. The next step is knowing what that signal reflects, then adding data to monitor service quality and investigate when problems arise.
 

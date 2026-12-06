@@ -1,4 +1,4 @@
-# Configuring the Exception Handler with AsyncConfigurer
+# Configuring Exception Handlers via AsyncConfigurer
 
 ## 1. The problem: @Async void fails, yet the caller has no Future to inspect
 

@@ -1,4 +1,4 @@
-# Enabling the `httpexchanges` Endpoint with `HttpExchangeRepository`
+# Enabling httpexchanges by providing an HttpExchangeRepository
 
 ## 1. From an HTTP request to diagnostic data
 

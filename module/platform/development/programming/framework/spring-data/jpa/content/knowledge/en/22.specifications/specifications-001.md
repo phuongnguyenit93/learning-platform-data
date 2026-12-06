@@ -1,4 +1,4 @@
-# Why Specification Is Needed for Dynamic Combined Filters
+# Why use Specification for dynamic composable filters
 
 ## Objectives
 

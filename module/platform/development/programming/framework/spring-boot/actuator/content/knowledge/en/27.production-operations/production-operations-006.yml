@@ -1,3 +1,3 @@
-menuLevel1: Vận hành production
-menuLevel2: Kiểm soát chi phí tag, histogram, trace sampling và tần suất probe
+menuLevel1: Production Operations
+menuLevel2: Controlling tag cardinality, histogram buckets, sampling, and probe rates
 status: TRANSLATE

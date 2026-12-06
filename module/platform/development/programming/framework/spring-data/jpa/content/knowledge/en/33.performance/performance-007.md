@@ -1,4 +1,4 @@
-# Bounding PersistenceContext Size and Application Memory in Spring Data JPA
+# Bounding PersistenceContext size and application memory
 
 ## Objectives
 

@@ -1,4 +1,4 @@
-# Collecting and Storing Dumps Safely for Off-App Analysis
+# Collecting and storing dumps securely for offline analysis
 
 ## 1. From Symptoms to Portable Evidence for Analysis
 

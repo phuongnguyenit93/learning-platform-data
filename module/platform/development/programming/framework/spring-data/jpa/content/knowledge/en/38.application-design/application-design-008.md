@@ -1,4 +1,4 @@
-# Designing Safe Filters, Pagination Limits, and Data Authorization
+# Designing safe filters, page limits, and data authorization
 
 ## Objectives
 

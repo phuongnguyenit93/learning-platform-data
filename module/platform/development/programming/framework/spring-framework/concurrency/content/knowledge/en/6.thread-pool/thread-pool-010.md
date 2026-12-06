@@ -1,4 +1,4 @@
-# Distinguishing Spring Framework Defaults from Application-Provided Configuration
+# Framework Defaults vs. Application-Provided Configuration
 
 ## 1. The Question to Answer
 

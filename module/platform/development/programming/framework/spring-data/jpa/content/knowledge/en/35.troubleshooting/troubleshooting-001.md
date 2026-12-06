@@ -1,4 +1,4 @@
-# Classifying Configuration, Mapping, Query, and Data Errors in Spring Data JPA
+# Classifying configuration, mapping, query, and data errors
 
 ## 1. Why Classify Errors?
 

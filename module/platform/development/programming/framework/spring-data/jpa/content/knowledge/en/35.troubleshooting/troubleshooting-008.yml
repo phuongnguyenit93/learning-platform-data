@@ -1,3 +1,3 @@
-menuLevel1: Chẩn đoán lỗi
-menuLevel2: DataIntegrityViolationException và ràng buộc cơ sở dữ liệu
+menuLevel1: Troubleshooting and Diagnostics
+menuLevel2: DataIntegrityViolationException and database constraint violations
 status: TRANSLATE

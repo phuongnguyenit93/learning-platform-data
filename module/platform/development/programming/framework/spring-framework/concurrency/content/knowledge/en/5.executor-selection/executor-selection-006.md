@@ -1,4 +1,4 @@
-# `TaskExecutorAdapter`: Adapting the JDK `Executor` Contract in Spring
+# TaskExecutorAdapter Adapting JDK Executor Contracts
 
 **Module:** Spring Framework - concurrency  
 **Group:** Executor Selection  

@@ -1,4 +1,4 @@
-# Distinguishing Auto-Collected Metrics From Measurements Requiring Configuration or Extra Libraries
+# Auto-instrumented metrics vs. metrics needing extra config or libs
 
 ## 1. "Having Actuator" Does Not Yet Answer "What Is Being Measured?"
 

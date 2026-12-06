@@ -1,4 +1,4 @@
-# The Role of mappedBy and Foreign Key Placement
+# Role of mappedBy and foreign key placement
 
 ## Objectives
 

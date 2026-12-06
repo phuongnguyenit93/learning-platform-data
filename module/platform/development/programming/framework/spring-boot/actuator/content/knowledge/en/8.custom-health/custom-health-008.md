@@ -1,4 +1,4 @@
-# Organizing Multiple Components with Composite Health Contributors
+# Grouping sub-components with CompositeHealthContributor
 
 ## 1. From a Single Check to a Health Tree
 

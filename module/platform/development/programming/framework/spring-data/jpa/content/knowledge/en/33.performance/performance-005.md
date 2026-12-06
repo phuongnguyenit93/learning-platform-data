@@ -1,4 +1,4 @@
-# Reducing N+1 Queries with Appropriate Fetch Plans or Projections
+# Eliminating N+1 with tailored fetch plans or projections
 
 In Spring Data JPA, a query that fetches a list of entities can look very clean yet generate many SQL statements when the application accesses lazy relationships. This is the N+1 problem: one query retrieves N root records, and then multiple additional queries are triggered to load related data.
 

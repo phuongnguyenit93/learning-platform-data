@@ -1,4 +1,4 @@
-# Configuring Collection Tables with @CollectionTable
+# Configuring collection tables with @CollectionTable
 
 ## 1. Problem: Storing a Collection of Values Belonging to an Entity
 

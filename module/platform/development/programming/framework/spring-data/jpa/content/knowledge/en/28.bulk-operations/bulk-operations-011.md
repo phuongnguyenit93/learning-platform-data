@@ -1,4 +1,4 @@
-# Recovering When a Chunk Fails and Designing Safe Retries
+# Recovering from batch failures and designing idempotent processing
 
 ## Objectives
 

@@ -1,4 +1,4 @@
-# Combining Synchronous and Reactive Checks in a WebFlux Application
+# Mixing blocking and reactive health checks safely in WebFlux
 
 ## 1. WebFlux Does Not Turn Every Library Non-Blocking
 

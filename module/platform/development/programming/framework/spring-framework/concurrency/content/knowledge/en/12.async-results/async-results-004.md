@@ -1,4 +1,4 @@
-# Role of the Temporary Future from the Target Method vs. the Proxy-Returned Future in Spring @Async
+# Target Method Temporary Future vs. Proxy-Returned Future
 
 ## 1. The Question: Why Must an @Async Method Return a Future Itself If the Proxy Already Returns a Future?
 

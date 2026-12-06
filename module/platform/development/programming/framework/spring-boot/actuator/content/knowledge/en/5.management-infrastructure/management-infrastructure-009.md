@@ -1,4 +1,4 @@
-# Distinguishing Disabling Management HTTP Communication From Disabling All Endpoints
+# Disabling HTTP management transport vs. disabling endpoints entirely
 
 ## 1. What Needs to Be Disabled?
 

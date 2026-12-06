@@ -1,4 +1,4 @@
-# Data Contention, Atomicity, and Visibility of Changes
+# Data Races, Atomicity, and Memory Visibility
 
 > **Scope:** multithreaded programming fundamentals with Java 17+ and how to apply them in Spring Framework applications. The focus is on state accessed concurrently by multiple threads, conditions under which bugs arise, Java Memory Model (JMM) guarantees, and selecting synchronization tools matched to the invariant being protected.
 

@@ -1,4 +1,4 @@
-# Separating Security Rules for Business APIs and Management Endpoints
+# Separating security rules for business APIs and Actuator endpoints
 
 ## 1. Two Functional Groups, Two Access Policies
 

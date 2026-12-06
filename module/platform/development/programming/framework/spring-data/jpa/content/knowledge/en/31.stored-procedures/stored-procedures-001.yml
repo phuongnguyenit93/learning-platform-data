@@ -1,3 +1,3 @@
-menuLevel1: Thủ tục lưu trữ
-menuLevel2: Khi nào nên gọi stored procedure từ ứng dụng JPA
+menuLevel1: Stored Procedures
+menuLevel2: When to invoke stored procedures from a JPA application
 status: TRANSLATE

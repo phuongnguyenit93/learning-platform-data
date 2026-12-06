@@ -4,13 +4,49 @@ menu:
   childs:
   - slug: overview-001
     title: 'Đồng thời trong Spring: mục đích và các tình huống sử dụng'
-    status: ""
+    status: WRITTEN
     difficult: BASIC
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phân biệt concurrency, parallelism, asynchronous execution và định vị công cụ Spring.
+    problemSolved: 'Thêm luồng hoặc @Async không tự tăng tốc khi downstream bão hòa hay thiếu giới hạn.'
+    mechanism: 'TaskExecutor, ThreadPoolTaskExecutor, @Async, CompletableFuture, TaskScheduler và virtual threads.'
+    applicationValue: Chọn đúng mô hình thực thi, ranh giới transaction, ngữ cảnh và giới hạn tài nguyên cho từng bài toán.
+    summary: |
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Đồng thời trong Spring: mục đích và các tình huống sử dụng**
+
+      Nhiều API hoạt động đúng khi chỉ có một người dùng nhưng chậm hoặc sai dữ liệu khi tải đồng thời tăng lên, khi tác vụ I/O giữ luồng HTTP quá lâu, hoặc khi lịch chạy nền tranh giành kết nối với yêu cầu trực tuyến. Bài học giúp phân biệt bản chất của đồng thời, song song và bất đồng bộ, đồng thời xác định đúng công cụ trong Spring (`TaskExecutor`, `@Async`, `CompletableFuture`, `TaskScheduler`, virtual threads) dựa trên yêu cầu thời gian chờ, độ bền và giới hạn tài nguyên.
+
+      Qua ví dụ tổng hợp dữ liệu bằng `DashboardLookups` và `DashboardService`, người học còn nắm được các ranh giới an toàn bắt buộc phải thiết kế từ đầu: trạng thái singleton bean, ngữ cảnh và transaction theo luồng, xử lý lỗi và quá tải.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Khái niệm và động cơ
+
+      1. Đồng thời (concurrency), song song (parallelism) và bất đồng bộ (asynchronous execution) khác nhau ở những điểm nào?
+      2. Vì sao một phương thức trả về `CompletableFuture` hoặc chuyển việc qua `@Async` vẫn có thể bị chặn bởi I/O blocking hoặc khiến hệ thống chậm hơn?
+      3. Khi nào việc chạy đồng thời nhiều truy vấn độc lập giảm được độ trễ, và khi nào cần giữ đúng thứ tự phụ thuộc?
+
+      ### Công cụ Spring và tình huống áp dụng
+
+      1. `TaskExecutor`, `ThreadPoolTaskExecutor`, `@Async`, `CompletableFuture`, `TaskScheduler`/`@Scheduled` và virtual threads phù hợp với những nhu cầu nào?
+      2. Trong các tình huống tổng hợp dữ liệu, xử lý sau thao tác chính, xử lý lô, lập lịch và bật `spring.threads.virtual.enabled=true`, những rủi ro nào xuất hiện quanh commit transaction, độ bền khi restart và quota hạ nguồn?
+
+      ### Ranh giới an toàn
+
+      1. Vì sao singleton bean không làm các field mutable trở nên an toàn, và vì sao `PlatformTransactionManager` hay MDC không tự truyền sang worker?
+      2. Cần kiểm soát bốn câu hỏi nào về lỗi, hàng đợi đầy, `orTimeout` và tính idempotent trước khi đưa thiết kế đồng thời vào sản xuất?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân tách trục khái niệm | Phân biệt được đồng thời, song song và bất đồng bộ trong mã gọi dịch vụ và tác vụ nền Spring. |
+      | Chọn công cụ theo nghiệp vụ | Ánh xạ đúng yêu cầu phản hồi ngay, ghép nhánh độc lập, xử lý hậu xử lý bền vững, chạy lịch hoặc nhiều I/O chờ sang cơ chế phù hợp. |
+      | Thiết kế ranh giới an toàn | Tránh shared mutable state trong singleton bean, xác định điểm phát việc sau commit, đặt timeout client/executor và chính sách từ chối rõ ràng. |
+      | Đánh giá hiệu quả thực tế | Xác định được các điểm đo như p95/p99, thời gian xếp hàng, số tác vụ từ chối và mức sử dụng connection pool thay vì chỉ nhìn độ trễ trung bình. |
   - slug: overview-002
     title: Phân biệt đồng bộ, bất đồng bộ, song song và lập lịch
     status: WRITTEN
@@ -484,13 +520,50 @@ menu:
       | Xác định phạm vi | Phân biệt khóa một JVM với transaction/conditional update trên dữ liệu nhiều replica. |
   - slug: thread-fundamentals-005
     title: Quan hệ happens-before khi gửi tác vụ và nhận kết quả
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Hợp đồng happens-before tại điểm gửi tác vụ và điểm nhận kết quả qua Future.
+    problemSolved: Gửi tác vụ không sao chép dữ liệu và hai lần submit liên tiếp không tạo phụ thuộc bộ nhớ.
+    mechanism: 'Executor.execute/ExecutorService.submit, Future.get(), snapshot bất biến, ThreadPoolTaskExecutor, @Async và CompletableFuture.'
+    applicationValue: Thiết kế bàn giao đầu vào, nhận kết quả và tách biệt đồng bộ hóa trạng thái chung với truyền ngữ cảnh.
+    summary: |
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Quan hệ happens-before khi gửi tác vụ và nhận kết quả**
+
+      Khi chuyển xử lý sang `TaskExecutor`, `@Async` hoặc `CompletableFuture`, dữ liệu phải được bàn giao an toàn giữa luồng gọi và luồng thực thi. Bài học phân tích hai cạnh *happens-before* cốt lõi của Java Memory Model gắn với việc gửi tác vụ và nhận kết quả qua `Future.get()`, giải thích vì sao phải kết hợp điểm bàn giao với quyền sở hữu hoặc snapshot bất biến (`List.copyOf()`), đồng thời chỉ ra giới hạn của `isDone()`, `TimeoutException`, `cancel(true)` và `Thread.sleep()`.
+
+      Ngoài đường truyền dữ liệu chính, bài học giúp phân định rõ ba trách nhiệm khác nhau trong Spring: bàn giao đầu vào/đầu ra, bảo vệ trạng thái chung trên singleton bean (`AtomicInteger`, khóa thay vì `volatile` cho `completed++`) và truyền ngữ cảnh theo luồng (`MDC`, security, transaction).
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Hai điểm bàn giao và tính bắc cầu
+
+      1. Quan hệ happens-before tại điểm gửi `Executor`/`ExecutorService.submit` và điểm nhận `Future.get()` bảo đảm điều gì cho dữ liệu đầu vào và đầu ra?
+      2. Vì sao gửi một đối tượng mutable rồi tiếp tục sửa sau `submit()`, hoặc gửi tác vụ A rồi gửi tiếp tác vụ B mà không chờ kết quả của A, đều có thể dẫn đến tranh chấp dữ liệu?
+      3. Snapshot bằng `List.copyOf()` bảo vệ được lớp dữ liệu nào và còn giới hạn gì nếu phần tử bên trong vẫn là đối tượng mutable?
+
+      ### Timeout, quan sát trạng thái và CompletableFuture
+
+      1. Sau khi `future.get(timeout, unit)` ném `TimeoutException` hoặc gọi `cancel(true)`, vì sao vẫn không được đọc đối tượng đầu ra mutable mà tác vụ có thể đang ghi?
+      2. Vì sao `future.isDone()`, `Thread.sleep(...)` hoặc log “done” không thay thế được giao thức nhận kết quả qua `Future.get()`?
+      3. `CompletableFuture` truyền dữ liệu qua các stage (`supplyAsync`, `thenApply`, `thenApplyAsync`, `thenCompose`, `thenCombine`) khác gì với việc chặn chờ tuần tự trong một pool giới hạn?
+
+      ### Trạng thái chung và ngữ cảnh trong Spring
+
+      1. Vì sao ngay cả khi mỗi tác vụ `@Async` được bàn giao đúng chuẩn, singleton bean có phép `completed++` vẫn bị race dù đổi sang `volatile`?
+      2. Vì sao bảo đảm happens-before của đầu vào không tự truyền `MDC`, security context hay transaction sang worker, kể cả khi dùng virtual threads?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Chứng minh đường bàn giao | Lần theo được chuỗi `ghi đầu vào →HB gửi tác vụ →HB thực thi →HB Future.get() →HB sử dụng kết quả` cho một luồng xử lý cụ thể. |
+      | Thiết kế đầu vào an toàn | Dùng đối tượng bất biến hoặc snapshot sở hữu riêng trước `submit()`/`@Async` qua proxy thay vì sửa đối tượng dùng chung sau khi gửi. |
+      | Xử lý nhận kết quả và lỗi | Phân biệt được kết quả hợp lệ, `TimeoutException`, `InterruptedException`, `ExecutionException` và `CancellationException` mà không dựa vào `isDone()` hay `sleep()`. |
+      | Tách bạch trạng thái và ngữ cảnh | Bảo vệ biến đếm/trạng thái chung bằng cơ chế nguyên tử hoặc khóa riêng, đồng thời dùng `TaskDecorator` và ranh giới transaction đúng luồng. |
   - slug: thread-fundamentals-006
     title: Khóa, biến atomic và cấu trúc dữ liệu đồng thời
     status: WRITTEN
@@ -538,13 +611,49 @@ menu:
       | Chọn công cụ | So sánh `LongAdder`, read-write lock và DB transaction theo ranh giới nhất quán. |
   - slug: thread-fundamentals-007
     title: Chờ tài nguyên khác với sử dụng CPU
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Phân biệt elapsed time, CPU time, waiting time và tác động của tăng số luồng theo workload.
+    problemSolved: Nhầm thời gian chờ I/O hoặc chờ lock với nhu cầu CPU khiến cấu hình pool sai điểm nghẽn.
+    mechanism: ThreadMXBean, định luật Little, mô hình N ≈ P × U × (1 + W / C), ThreadPoolTaskExecutor và virtual threads.
+    applicationValue: Chẩn đoán đúng bottleneck và đặt giới hạn đồng thời ở tài nguyên cần bảo vệ.
+    summary: |
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Chờ tài nguyên khác với sử dụng CPU**
+
+      Một request mất 800 ms có thể chỉ dùng 20 ms CPU và dành phần lớn thời gian chờ cơ sở dữ liệu, HTTP hoặc lock. Bài học phân tách ba đại lượng dễ bị đánh đồng là *elapsed time*, *CPU time* và *waiting time*, dùng chương trình `CpuVsWaitDemo` với `ThreadMXBean` để quan sát sự khác nhau, và giải thích vì sao thêm luồng chỉ giúp che lấp thời gian chờ khi tài nguyên hạ nguồn còn dư chứ không tạo thêm CPU hay tăng tốc vùng găng bị khóa.
+
+      Từ mô hình ước lượng ban đầu, định luật Little và các dấu hiệu vận hành (`RUNNABLE`, queue dài, connection pool đầy, p99 tăng), người học nắm được quy trình đặt giới hạn cho `ThreadPoolTaskExecutor`, hiểu rõ giới hạn của `CompletableFuture` và virtual threads khi gặp CPU-bound hoặc quota dịch vụ đích.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Ba đại lượng và phân loại workload
+
+      1. Elapsed time (`System.nanoTime()`), CPU time (`ThreadMXBean`) và waiting time khác nhau ở điểm nào, và ranh giới bắt đầu đo ảnh hưởng kết quả ra sao?
+      2. Vì sao “chờ không tốn CPU” không đồng nghĩa với “chờ miễn phí”, và vì sao vòng lặp busy-wait dù có `volatile` vẫn tiêu thụ CPU?
+      3. Chờ mạng I/O khác chờ monitor/lock ở khả năng tiến triển đồng thời như thế nào?
+
+      ### Ước lượng và cấu hình trong Spring
+
+      1. Các giả định của công thức `N ≈ P × U × (1 + W / C)` và định luật Little bị phá vỡ khi nào, đặc biệt khi tính cả thời gian xếp hàng do quá tải vào `W`?
+      2. Trong `ThreadPoolTaskExecutor` có `AbortPolicy` hoặc `CallerRunsPolicy`, thứ tự dùng core, queue và max pool diễn ra ra sao, và vì sao tách `cpuExecutor` với `remoteIoExecutor` vẫn chưa tạo cách ly hoàn toàn?
+      3. Virtual threads giúp ích ở loại chờ nào và không giải quyết được những giới hạn nào (CPU core, connection pool, lock, quota)?
+
+      ### Chẩn đoán dấu hiệu vận hành
+
+      1. Vì sao trạng thái `RUNNABLE` trong Java hay chỉ số “worker bận” không chứng minh luồng đang tính toán trên CPU, và không thể quy mọi hiệu `elapsed - CPU` là thời gian I/O?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân tách thời gian thực thi | Giải thích được sự chênh lệch giữa wall-clock time và CPU time qua từng pha của một request Spring. |
+      | Nhận diện đúng điểm nghẽn | Phân biệt được CPU bão hòa, chờ I/O, cạn connection pool, tranh lock và busy-wait từ metrics và thread dump. |
+      | Cấu hình executor có cơ sở | Chọn được giới hạn pool, queue, chính sách từ chối và semaphore/rate limit tại đúng tài nguyên cần bảo vệ thay vì tăng thread theo cảm tính. |
+      | Kiểm chứng theo quy trình | Áp dụng quy trình đo đồng thời CPU, latency p95/p99, queue depth, active worker và connection wait khi thử tải tăng dần. |
   - slug: thread-fundamentals-008
     title: Deadlock, cạn luồng và giới hạn của việc tăng số luồng
     status: WRITTEN
@@ -6785,37 +6894,173 @@ menu:
       | Đánh giá độ bền | Phân biệt managed executor với job store/cluster coordination và nêu yêu cầu bổ sung cho retry/idempotency. |
   - slug: scheduler-selection-006
     title: SimpleAsyncTaskScheduler tách cơ chế kích hoạt với cách chạy tác vụ
-    status: ""
+    status: WRITTEN
     difficult: INTERMEDIATE
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Mô hình tách bước kích hoạt khỏi thực thi trên từng luồng của SimpleAsyncTaskScheduler.
+    problemSolved: Nhầm lịch đã kích hoạt hoặc đã tạo virtual thread với công việc nghiệp vụ đã hoàn tất hay không chồng lấn.
+    mechanism: SimpleAsyncTaskScheduler, setVirtualThreads(true), setConcurrencyLimit, ngoại lệ fixed-delay và AtomicBoolean gate.
+    applicationValue: Cấu hình SimpleAsyncTaskScheduler đúng cho fixed-rate/cron và kiểm soát chồng lấn, target executor, shutdown.
+    summary: |
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **SimpleAsyncTaskScheduler tách cơ chế kích hoạt với cách chạy tác vụ**
+
+      `SimpleAsyncTaskScheduler` (Spring Framework 6.1+) tách hai câu hỏi: khi nào công việc đến hạn và công việc thực thi ở đâu. Với fixed rate và cron, nhánh kích hoạt bàn giao từng lần chạy sang luồng riêng (hỗ trợ virtual threads từ Java 21), còn fixed delay là ngoại lệ chạy trên luồng dành cho fixed-delay để giữ đúng khoảng nghỉ sau khi kết thúc. Bài học làm rõ các hệ quả đối với chồng lấn lịch, giới hạn đồng thời, target executor, ngữ cảnh theo luồng và shutdown.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Mô hình kích hoạt và ngoại lệ fixed-delay
+
+      1. Bốn mốc `t_due`, `t_dispatch`, `t_start` và `t_finish` khác nhau ra sao trong một lần chạy định kỳ?
+      2. Vì sao các lần chạy fixed-rate hoặc cron trên `SimpleAsyncTaskScheduler` có thể chạy chồng lấn, trong khi các tác vụ fixed-delay trên cùng instance vẫn có thể cản trở lẫn nhau dù đã bật virtual threads?
+
+      ### Cấu hình, giới hạn và chống chồng lấn
+
+      1. `scheduler.setConcurrencyLimit(64)` khác với việc cấu hình pool 64 worker hay hàng đợi 64 phần tử ở điểm nào, và khi nào cần semaphore riêng quanh tài nguyên nghiệp vụ?
+      2. Cổng `AtomicBoolean` trong `CatalogRefreshJob` ngăn được trường hợp nào và có những giới hạn gì (nhiều replica, mất tick, `service.refresh()` tự trả về sớm)?
+      3. Khi gắn thêm `@Async` hoặc `targetExecutor` cho `SimpleAsyncTaskScheduler`, hợp đồng fixed-delay, điểm từ chối và đường đi của tải thay đổi như thế nào?
+
+      ### Vận hành, ngữ cảnh và dừng ứng dụng
+
+      1. Vì sao `ScheduledFuture` của lịch lặp lại và việc bật virtual threads không tự giải quyết việc theo dõi kết quả từng phiên (`runId`), `MDC`, transaction hay tính nguyên tử trên singleton bean?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Phân tích đường chạy thực thi | Xác định đúng tác vụ nào được bàn giao sang luồng mới và tác vụ fixed-delay nào chạy tuần tự trên một instance `SimpleAsyncTaskScheduler`. |
+      | Thiết kế chính sách chồng lấn | Chọn được chính sách cho phép song song, bỏ lần mới (`AtomicBoolean`), gộp yêu cầu hoặc xếp hàng/lưu bền vững phù hợp với fixed-rate và cron. |
+      | Giới hạn tài nguyên và tải hai tầng | Phân biệt concurrency limit của scheduler với giới hạn của target executor, connection pool và quota dịch vụ đích. |
+      | Theo dõi và dừng an toàn | Thiết kế metric theo phiên (`runId`), timeout đúng tầng, dọn `ThreadLocal`/MDC và quy trình shutdown không làm mất trạng thái cần bền vững. |
   - slug: scheduler-selection-007
     title: Giới hạn fixed-delay chạy trên luồng scheduler của SimpleAsyncTaskScheduler
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Ngoại lệ fixed-delay chạy tuần tự trên một luồng logic của SimpleAsyncTaskScheduler.
+    problemSolved: Một job fixed-delay chậm làm các job fixed-delay khác bị trễ chéo dù đã bật virtual threads.
+    mechanism: Đối chiếu Spring 6.1.0 và 6.2.0 (triggerExecutor vs fixedDelayExecutor), FixedDelayDemo và ThreadPoolTaskScheduler.
+    applicationValue: Chẩn đoán trễ chéo bằng extraWait và chọn pool scheduler hoặc cô lập instance khi giữ fixed-delay.
+    summary: |
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Giới hạn fixed-delay chạy trên luồng scheduler của SimpleAsyncTaskScheduler**
+
+      Dù `SimpleAsyncTaskScheduler` thường gắn với mô hình một luồng cho mỗi tác vụ và virtual threads, các tác vụ `fixed-delay` là một ngoại lệ quan trọng: phần thân đồng bộ chạy trên một luồng scheduler dành cho nhánh fixed-delay của instance đó để bảo toàn quy tắc `start(k + 1) >= finish(k) + delay`. Bài học giải thích nguyên nhân thiết kế, phân biệt thay đổi nội bộ giữa Spring Framework 6.1.0 và 6.2.0, chứng minh qua `FixedDelayDemo` và chỉ ra lý do bật virtual threads, tăng `setConcurrencyLimit(...)` hay gắn `@Async` không khắc phục đúng bài toán này.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Nguyên nhân và phạm vi ảnh hưởng
+
+      1. Vì sao `SimpleAsyncTaskScheduler` không thể áp dụng nguyên mô hình phát sang luồng mới một chiều cho `fixed-delay`?
+      2. Khi bật `setVirtualThreads(true)` trên JVM, vì sao việc tái sử dụng carrier thread khi chờ I/O không làm hai job fixed-delay trên cùng scheduler chạy song song?
+      3. Ảnh hưởng của một job fixed-delay chậm lên các lịch fixed-rate/cron khác nhau ra sao giữa Spring Framework 6.1.0 (`scheduledExecutor` chung) và 6.2.0 (`triggerExecutor` tách `fixedDelayExecutor`)?
+
+      ### Cấu hình thay thế và cạm bẫy
+
+      1. Vì sao tăng `setConcurrencyLimit(...)` hay cấu hình `setTargetTaskExecutor(...)` không làm các tác vụ fixed-delay trực tiếp trên cùng `SimpleAsyncTaskScheduler` tự chạy song song?
+      2. Vì sao giữ `@Scheduled(fixedDelay = ...)` nhưng đẩy việc sang `@Async` hoặc `executor.execute(...)` lại phá vỡ khoảng nghỉ nghiệp vụ sau khi hoàn thành?
+      3. Khi nào nên chuyển sang `ThreadPoolTaskScheduler` có `poolSize > 1` (và `@Scheduled(scheduler = "...")`), khi nào giữ hoặc tách riêng instance `SimpleAsyncTaskScheduler`?
+
+      ### Chẩn đoán thực tế
+
+      1. Làm sao dùng công thức `eligible(k + 1) = finish(k) + delay` và `extraWait` cùng tên luồng để chứng minh hiện tượng trễ chéo trên nhánh fixed-delay?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Giải thích đúng giới hạn fixed-delay | Trình bày được lý do kỹ thuật và phạm vi ảnh hưởng trên một instance `SimpleAsyncTaskScheduler` theo phiên bản Spring 6.1 vs 6.2. |
+      | Tránh cấu hình sai hướng | Loại bỏ được các ngộ nhận về `setVirtualThreads(true)`, `setConcurrencyLimit`, `setTargetTaskExecutor` và việc ghép `@Async` lên fixed-delay. |
+      | Chẩn đoán bằng bằng chứng | Đo `extraWait` và đối chiếu tên/trạng thái luồng để tách nguyên nhân trễ chéo fixed-delay khỏi thiếu CPU hoặc cạn pool. |
+      | Chọn giải pháp phù hợp | Quyết định đúng giữa `ThreadPoolTaskScheduler` có pool đo đạc kỹ, cô lập scheduler riêng hoặc đổi sang fixed-rate kèm chính sách chồng lấn. |
   - slug: scheduler-selection-008
     title: Tách bộ lập lịch khỏi nhóm luồng xử lý khi cần kiểm soát hai loại tải
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Tách TaskScheduler điều phối mốc lịch khỏi TaskExecutor giới hạn thực thi nghiệp vụ.
+    problemSolved: Nhầm thời điểm callback bàn giao kết thúc với hoàn tất nghiệp vụ và vô tình kéo tải worker về scheduler.
+    mechanism: SchedulingConfigurer, ThreadPoolTaskScheduler, ThreadPoolTaskExecutor, ReconciliationDispatcher (AtomicBoolean) và 4 mốc thời gian.
+    applicationValue: Thiết kế dispatcher, chính sách nhận việc, tách lỗi admission/execution, metric 4 mốc và shutdown hai giai đoạn.
+    summary: |
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Tách bộ lập lịch khỏi nhóm luồng xử lý khi cần kiểm soát hai loại tải**
+
+      Khi vừa cần lịch kích hoạt đúng giờ vừa cần giới hạn mức độ đồng thời của các tác vụ dài tới database hay API ngoài, giữ mọi thứ trên một pool scheduler tạo ra xung đột mục tiêu. Bài học trình bày kiến trúc tách `TaskScheduler` (quyết định khi nào đến hạn) khỏi `TaskExecutor` (quyết định nhận, xếp hàng và thực thi), chỉ rõ sự thay đổi của hợp đồng `fixedDelay`/`fixedRate`/cron khi callback chỉ còn giao việc, và hướng dẫn xây dựng dispatcher có chính sách nhận việc, kiểm soát chồng lấn, quan sát 4 mốc thời gian và shutdown hai giai đoạn.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Ranh giới kiến trúc và hợp đồng thời gian
+
+      1. Khi nào nên tách `TaskScheduler` khỏi `TaskExecutor` và khi nào mô hình scheduler chạy trực tiếp vẫn đơn giản, đúng hợp đồng hơn?
+      2. Khi sửa một method `@Scheduled(fixedDelay = 1_000)` thành callback chỉ gọi `worker.execute(...)`, mốc tính `fixedDelay` và khả năng chồng lấn thay đổi như thế nào?
+      3. Năm chính sách xử lý khi lần đến hạn mới xuất hiện (chồng lấn, bỏ lần mới, gộp tín hiệu, xếp hàng hữu hạn, ghi nhận bền vững) khác nhau ở điểm nào?
+
+      ### Rủi ro nối ngược tải và tính năng lực
+
+      1. `CallerRunsPolicy`, `put()` vào queue đầy, `semaphore.acquire()` hoặc gọi `join()` trong callback làm tái nối tải worker về thread scheduler ra sao?
+      2. Vì sao tăng số thread scheduler hay tăng kích thước queue lên hàng trăm phần tử không sửa được trường hợp tốc độ phát sinh vượt năng lực worker?
+      3. Phạm vi và các giới hạn của `AtomicBoolean inFlight` trong `ReconciliationDispatcher` khi triển khai nhiều replica, JVM dừng đột ngột hoặc tác vụ treo là gì?
+
+      ### Lỗi, ngữ cảnh, quan sát và shutdown
+
+      1. Vì sao phải tách lỗi nhận việc (`TaskRejectedException`) khỏi lỗi thực thi trên worker, và vì sao không được xóa cờ `inFlight` ngay khi timer timeout?
+      2. Bốn mốc `T_due`, `T_callback`, `T_start`, `T_end` và hai giai đoạn shutdown giúp phát hiện và bảo vệ những gì trong vận hành?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Thiết kế tách hai tầng | Cấu hình riêng `ThreadPoolTaskScheduler` qua `SchedulingConfigurer` và `ThreadPoolTaskExecutor` có giới hạn queue cùng `AbortPolicy` rõ ràng. |
+      | Xây dựng dispatcher an toàn | Áp dụng đúng chính sách bỏ/gộp/lưu bền vững và phân biệt kiểm soát cục bộ trong một JVM với khóa dùng chung toàn cụm. |
+      | Ngăn nối ngược và tách lỗi | Loại bỏ đường blocking hoặc `CallerRunsPolicy` trên thread scheduler; tách luồng xử lý lỗi admission với lỗi worker và không giải phóng cờ khi I/O chưa dừng. |
+      | Đo lường và shutdown | Thiết lập bộ đếm accepted/rejected/skipped/failed, 4 mốc thời gian thực thi và trình tự đóng hai giai đoạn có kiểm soát vòng đời bean. |
   - slug: scheduler-selection-009
     title: Chọn cách theo dõi hoàn tất theo hợp đồng của từng scheduler
-    status: ""
+    status: WRITTEN
     difficult: ADVANCED
-    focus: ''
-    problemSolved: ''
-    mechanism: ''
-    applicationValue: ''
-    summary: ''
+    focus: Chọn tín hiệu hoàn tất đúng với công việc mà ScheduledFuture hay completion stage thực sự đại diện.
+    problemSolved: Nhầm ScheduledFuture bàn giao, isDone(), timeout hoặc return của hàm với hoàn tất nghiệp vụ và commit dữ liệu.
+    mechanism: Hợp đồng ThreadPoolTaskScheduler, ConcurrentTaskScheduler, SimpleAsyncTaskScheduler, ReportRunService (runId, CompletionStage).
+    applicationValue: Thiết kế tín hiệu tách biệt cho từng phiên chạy, xử lý lỗi/hủy/transaction và theo dõi toàn bộ vòng đời lịch.
+    summary: |
+      # 0. Định hướng học tập
+
+      ## 1. Mục đích của bài học
+
+      **Chọn cách theo dõi hoàn tất theo hợp đồng của từng scheduler**
+
+      “Hoàn tất” có thể là đã lên lịch, đã bàn giao sang executor, thân tác vụ đã trả về, dữ liệu đã commit hoặc worker đã thoát hẳn khỏi vùng xử lý. Bài học đối chiếu hợp đồng của `ThreadPoolTaskScheduler`, `ConcurrentTaskScheduler` và `SimpleAsyncTaskScheduler`, phân tách handle điều khiển một lịch lặp lại với tín hiệu kết quả của từng phiên chạy (`runId`), và hướng dẫn bọc thân công việc thực sự bằng `CompletionStage` như trong `ReportRunService` thay vì suy diễn sai từ `ScheduledFuture`, `isDone()`, timeout hay `cancel(true)`.
+
+      ## 2. Những câu hỏi người học phải tự trả lời được
+
+      ### Hợp đồng từng scheduler và đối tượng theo dõi
+
+      1. Vì sao `ScheduledFuture` từ `ThreadPoolTaskScheduler`, `ConcurrentTaskScheduler` và `SimpleAsyncTaskScheduler` (hoặc khi bên trong gọi `@Async`) không đại diện cho cùng một mốc hoàn tất?
+      2. Vì sao không được dùng `ScheduledFuture.get()` của một lịch lặp lại (`scheduleAtFixedRate`) để “chờ phiên tiếp theo hoàn tất”?
+      3. Các tín hiệu `scheduled`, `started`, `businessCompleted`, `persisted` và `terminated` chứng minh những mốc nào khác nhau?
+
+      ### Bọc thân công việc và xử lý bất đồng bộ
+
+      1. Trong `ReportRunService`, `outcome.minimalCompletionStage()` giải quyết điều gì và ba tình huống nào khiến wrapper không bao giờ chạy để hoàn tất `outcome`?
+      2. Vì sao không nên chặn worker trong pool hữu hạn bằng `get()` để chờ tác vụ con cùng pool, và callback `whenComplete` cần lưu ý gì về luồng thực thi?
+
+      ### Lỗi, timeout, hủy và transaction
+
+      1. Vì sao `Future.isDone() == true` không chứng minh nghiệp vụ thành công, và `ErrorHandler` của lịch lặp lại ảnh hưởng thế nào đến hai câu hỏi “lần chạy này có lỗi không” và “lịch còn chạy tiếp không”?
+      2. Vì sao timeout ở người quan sát hay `cancel(true)` không tự dừng worker/I/O, và đặt `outcome.complete(...)` bên trong hay bên ngoài ranh giới `@Transactional` làm thay đổi bảo đảm commit ra sao?
+
+      ## 3. Sau khi học xong, người học phải đạt được điều gì?
+
+      | Năng lực | Kết quả mong đợi |
+      | --- | --- |
+      | Đọc đúng hợp đồng `ScheduledFuture` | Lần theo đường thực thi thực tế của từng scheduler để xác định future đại diện cho bước bàn giao hay toàn bộ thân nghiệp vụ. |
+      | Tách handle lịch và kết quả phiên | Thiết kế định danh `runId` cùng `CompletionStage` phát tín hiệu tại cuối thân nghiệp vụ hoặc sau ranh giới commit. |
+      | Phân biệt đúng kết cục | Xử lý riêng bình thường, `ExecutionException`, `CancellationException`, `TimeoutException`, `InterruptedException` và trạng thái không khởi động được. |
+      | Quản trị vòng đời hoàn chỉnh | Kết hợp trạng thái lịch tổng thể với trạng thái từng phiên (`CANCEL_REQUESTED` → xác nhận thoát) và lưu trữ bền vững ngoài JVM khi cần phục hồi sau restart. |

@@ -1,4 +1,4 @@
-# thenAccept() and thenRun() for Steps Without a Return Value
+# Using thenAccept() and thenRun() for Side-Effect Stages
 
 ## 1. Context and Goals
 

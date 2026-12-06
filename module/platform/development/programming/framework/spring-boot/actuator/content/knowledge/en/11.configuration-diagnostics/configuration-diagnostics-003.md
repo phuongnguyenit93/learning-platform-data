@@ -1,4 +1,4 @@
-# Reading the configprops Endpoint to Inspect @ConfigurationProperties Beans
+# Inspecting @ConfigurationProperties beans via configprops
 
 ## 1. From "what the config file says" to "what value the bean holds"
 

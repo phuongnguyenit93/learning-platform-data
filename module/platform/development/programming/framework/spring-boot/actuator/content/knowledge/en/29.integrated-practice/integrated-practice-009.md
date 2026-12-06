@@ -1,4 +1,4 @@
-# Verify startup, readiness, and graceful shutdown
+# Verifying startup timings, readiness flips, and graceful shutdown
 
 ## 1. What must this lab prove?
 

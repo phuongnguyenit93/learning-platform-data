@@ -1,4 +1,4 @@
-# Distinguishing IN, OUT, INOUT, and REF_CURSOR by Support Capabilities
+# IN, OUT, INOUT, and REF_CURSOR parameters by database support
 
 A stored procedure can accept input data, return output values, or return a set of rows. When calling stored procedures from JPA, the four common parameter modes are **IN**, **OUT**, **INOUT**, and **REF_CURSOR**.
 

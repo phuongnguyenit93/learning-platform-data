@@ -1,4 +1,4 @@
-# getReferenceById, Proxies, and When Existence Is Checked in Spring Data JPA
+# getReferenceById, proxies, and when existence is checked
 
 `getReferenceById(id)` obtains a JPA reference to an entity by primary key without necessarily reading all columns of that row right away. This is useful when the application only needs to establish a relationship by ID. However, receiving a reference object does not prove that the target record exists.
 

@@ -1,3 +1,3 @@
-menuLevel1: Endpoint tùy chỉnh
-menuLevel2: Ánh xạ tham số từ đường dẫn bằng @Selector
+menuLevel1: Custom Actuator Endpoints
+menuLevel2: Binding path parameters with @Selector
 status: TRANSLATE

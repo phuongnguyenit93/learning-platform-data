@@ -1,4 +1,4 @@
-# Soft Delete, Filtering, and Post-Delete Uniqueness in Hibernate
+# Soft deletes, filtering, and post-delete uniqueness constraints
 
 Soft delete marks a record as deleted instead of physically removing it from the database. The row remains in place for restoration, auditing, or historical reconciliation, while normal business queries must hide it from results.
 

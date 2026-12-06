@@ -1,4 +1,4 @@
-# Observing Probe States During Startup, Traffic Draining, and Shutdown
+# Observing probe states across boot, draining, and shutdown
 
 ## 1. Starting from an Application Redeployment
 

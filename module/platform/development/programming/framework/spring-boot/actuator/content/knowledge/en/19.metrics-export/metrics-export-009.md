@@ -1,4 +1,4 @@
-# Distinguishing OTLP Metrics Export from OTLP Trace Export
+# Separating OTLP metrics export from OTLP trace export
 
 ## 1. One Protocol, Two Different Kinds of Questions
 

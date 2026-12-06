@@ -1,4 +1,4 @@
-# Trade-offs Between Data Integrity, Extensibility, and Performance
+# Trade-offs between data integrity, extensibility, and performance
 
 ## Objectives
 

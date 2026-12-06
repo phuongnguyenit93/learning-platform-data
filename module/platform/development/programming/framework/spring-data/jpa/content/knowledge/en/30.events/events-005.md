@@ -1,4 +1,4 @@
-# Distinguishing Domain Events, Entity Callbacks, and Auditing
+# Distinguishing domain events, Entity callbacks, and auditing
 
 ## 1. Three concepts, three responsibilities
 

@@ -1,4 +1,4 @@
-# Never Hold Locks While Waiting on I/O or Dependent Tasks
+# Avoiding Holding Locks During I/O or Dependent Tasks
 
 ## 1. The Problem in Stateful Beans
 

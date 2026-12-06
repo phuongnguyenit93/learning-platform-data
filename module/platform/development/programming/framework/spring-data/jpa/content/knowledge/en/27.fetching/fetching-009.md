@@ -1,4 +1,4 @@
-# Open EntityManager in View, open-in-view Configuration, and Trade-offs
+# Open EntityManager in View, open-in-view config, and trade-offs
 
 In a web-based Spring Data JPA application, a request typically flows through a controller, service, and repository before producing a response. An entity loaded inside a service transaction may contain lazy relationships that have not yet been queried. When the service finishes, the transaction commits and the persistence context may close; if the controller, template, or JSON serializer subsequently accesses a lazy relationship, Hibernate can throw `LazyInitializationException`.
 

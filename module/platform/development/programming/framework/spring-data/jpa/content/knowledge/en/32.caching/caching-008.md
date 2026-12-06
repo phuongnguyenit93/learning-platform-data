@@ -1,4 +1,4 @@
-# Choosing What to Cache, Expiration, and Stale Data Tolerance in Spring Data JPA
+# Selecting cacheable data, TTLs, and staleness tolerance
 
 Caching helps reduce database queries and shorten response times by retaining previously read data or computed results for reuse. However, caching always introduces a correctness question: how long should data be kept, when must it be refreshed, and how much stale data can users tolerate?
 

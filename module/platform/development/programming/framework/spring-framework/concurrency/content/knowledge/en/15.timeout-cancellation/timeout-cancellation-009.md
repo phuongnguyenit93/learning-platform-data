@@ -1,4 +1,4 @@
-# Checking Cancellation Before Start vs. Cancelling While a Task Is Running
+# Checking Cancellation Before Starting and Mid-Execution
 
 In a Spring Framework application handling concurrent work, a task may be **enqueued but not yet running**, or **already started by a worker**. Calling `Future.cancel(...)` at these two moments has very different meanings. Before starting, a successfully cancelled `FutureTask` will not execute the task body; once running, cancelling is only an **attempt to request stopping**, typically via interruption or a cooperative signal. A `Future` reporting `isCancelled() == true` **does not mean** business code stopped, a transaction rolled back, or all side effects were undone.
 

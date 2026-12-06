@@ -208,7 +208,7 @@ Các chuyển đổi của `TimeUnit` dùng cơ chế bão hòa khi kết quả 
 Ví dụ:
 
 ~~~java
-long hugeNanos = TimeUnit.NANOSECONDS.toNanos(
+long hugeNanos = TimeUnit.DAYS.toNanos(
     Long.MAX_VALUE
 );
 

@@ -1,4 +1,4 @@
-# Updating Managed Entities Without Repeatedly Calling save in Spring Data JPA
+# Updating managed entities without redundant save calls
 
 When an entity has been loaded and is in the managed state inside a persistence context, JPA automatically tracks changes to the entity. If properties are updated within an active transaction, Hibernate detects the changes and issues a SQL UPDATE upon flush or commit. Therefore, in this case, there is no need to call repository.save() after every entity modification.
 

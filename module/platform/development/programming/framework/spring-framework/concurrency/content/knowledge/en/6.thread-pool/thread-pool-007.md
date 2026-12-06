@@ -1,4 +1,4 @@
-# keepAliveSeconds and allowCoreThreadTimeOut in ThreadPoolTaskExecutor
+# keepAliveSeconds and allowCoreThreadTimeOut
 
 ## 1. Learning Objectives
 

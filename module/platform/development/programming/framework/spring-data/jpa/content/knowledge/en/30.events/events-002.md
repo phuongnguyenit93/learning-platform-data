@@ -1,4 +1,4 @@
-# Cleaning Up Events with @AfterDomainEventPublication
+# Clearing events with @AfterDomainEventPublication
 
 In Spring Data JPA, an aggregate root can record domain events generated during state changes. Spring Data provides `@DomainEvents` to retrieve the events to publish and `@AfterDomainEventPublication` to invoke a callback after those events have been published. The callback is commonly used to clear the pending event list, preventing the same event from being re-emitted on the next repository call.
 

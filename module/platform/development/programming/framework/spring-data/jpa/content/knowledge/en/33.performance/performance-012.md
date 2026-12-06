@@ -1,4 +1,4 @@
-# Choosing Between Optimizing JPA, Native SQL, and JDBC Access
+# Choosing between JPA tuning, native SQL, and direct JDBC
 
 In a **Spring Data JPA** application, when a screen or data task runs slowly, three approaches are commonly weighed: optimizing existing JPA queries and usage; writing **native SQL** while still executing through JPA; or using **JDBC** directly (often via `JdbcTemplate`). Which path to take depends on the root cause of the slowdown, the required return shape, and transaction consistency requirements—going to a lower layer does not automatically make things faster.
 

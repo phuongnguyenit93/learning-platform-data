@@ -1,4 +1,4 @@
-# Obtaining CompletableFuture via submitCompletable() When Supported by Your Spring Version
+# Obtaining CompletableFuture via submitCompletable() on Supported Versions
 
 ## Goals and Scope
 

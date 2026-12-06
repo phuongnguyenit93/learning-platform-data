@@ -1,4 +1,4 @@
-# Diagnosing 401, 403, and Write Operations Blocked by CSRF
+# Diagnosing 401, 403, and CSRF rejections on write operations
 
 ## 1. Understanding the Three Questions Before Changing Configuration
 

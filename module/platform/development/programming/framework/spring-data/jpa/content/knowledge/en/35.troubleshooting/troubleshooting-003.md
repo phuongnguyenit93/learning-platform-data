@@ -1,4 +1,4 @@
-# QueryCreationException, JPQL Errors, and Parameter Mismatches in Spring Data JPA
+# QueryCreationException, JPQL errors, and parameter mismatches
 
 When a repository method cannot create or execute a query, Spring Data JPA may report an error at application startup or only when the method is called. A common group of errors includes QueryCreationException, JPQL syntax/identifier errors, and bind parameter mismatches between the method signature and the query.
 

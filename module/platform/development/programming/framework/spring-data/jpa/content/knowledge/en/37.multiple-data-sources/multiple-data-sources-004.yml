@@ -1,3 +1,3 @@
-menuLevel1: Nhiều nguồn dữ liệu
-menuLevel2: Chọn giao dịch theo tên TransactionManager
+menuLevel1: Multiple DataSources and Multi-Tenancy
+menuLevel2: Selecting transactions by TransactionManager qualifier
 status: TRANSLATE

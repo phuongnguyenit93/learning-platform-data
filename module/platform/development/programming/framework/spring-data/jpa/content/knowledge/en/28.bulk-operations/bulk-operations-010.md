@@ -1,4 +1,4 @@
-# Chunking, Flushing, and Clearing When Importing Large Datasets
+# Chunking, flushing, and clearing during large imports
 
 ## 1. Why does importing large datasets require chunking?
 

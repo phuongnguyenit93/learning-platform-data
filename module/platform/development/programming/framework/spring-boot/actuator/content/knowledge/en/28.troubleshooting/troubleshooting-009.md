@@ -1,4 +1,4 @@
-# Diagnosing Gauge Data Loss and Uncontrolled Meter Growth
+# Fixing NaN Gauges from GC'd targets and unbounded meter growth
 
 ## 1. Separate the Two Failure Modes Before Fixing Anything
 

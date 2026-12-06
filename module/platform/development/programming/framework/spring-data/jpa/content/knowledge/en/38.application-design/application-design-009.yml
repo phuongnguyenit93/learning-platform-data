@@ -1,3 +1,3 @@
-menuLevel1: Thiết kế ứng dụng
-menuLevel2: Tách luồng đọc và ghi khi yêu cầu truy vấn khác biệt
+menuLevel1: Application Architecture
+menuLevel2: Separating read and write paths when query needs diverge
 status: TRANSLATE

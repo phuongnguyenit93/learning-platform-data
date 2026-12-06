@@ -1,4 +1,4 @@
-# Adding, Removing, and Replacing Elements While Keeping Both Sides Consistent
+# Adding, removing, and replacing elements while preserving bidirectional consistency
 
 ## Objectives
 

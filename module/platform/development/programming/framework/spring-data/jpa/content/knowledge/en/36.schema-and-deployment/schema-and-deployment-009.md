@@ -1,4 +1,4 @@
-# Configuring Dialects, Timezones, Pools, and Timeouts per Environment
+# Configuring dialect, time zones, pools, and timeouts per environment
 
 ## 1. Why Must Database Configuration Be Environment-Specific?
 

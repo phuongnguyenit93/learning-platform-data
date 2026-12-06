@@ -1,4 +1,4 @@
-# Distinguishing Last Modifier Information from Per-Version History
+# Distinguishing last-modifier metadata from full revision history
 
 In Spring Data JPA applications, two requirements are often confused:
 

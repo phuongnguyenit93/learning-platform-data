@@ -1,4 +1,4 @@
-# How Is Flush Different from Commit?
+# How flush differs from commit
 
 In JPA, **flush** synchronizes changes currently managed in the persistence context to the database using the necessary SQL statements. **Commit** ends the database transaction and confirms the transaction's changes. Flush can send INSERT, UPDATE, or DELETE, yet the data is still uncommitted; the transaction can still roll back afterward.
 

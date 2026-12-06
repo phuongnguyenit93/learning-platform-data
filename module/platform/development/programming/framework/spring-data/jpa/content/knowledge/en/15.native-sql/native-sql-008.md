@@ -1,4 +1,4 @@
-# Querying With CTEs, Window Functions, and Database-Specific Syntax
+# CTEs, window functions, and vendor-specific SQL syntax
 
 ## 1. Objectives
 

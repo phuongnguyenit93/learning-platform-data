@@ -1,4 +1,4 @@
-# Avoiding Duplicate Recording When Operations Are Already Auto-Instrumented
+# Avoiding duplicate recording when auto-instrumentation already applies
 
 ## 1. The Problem Begins with One Operation Having Multiple Recording Sites
 

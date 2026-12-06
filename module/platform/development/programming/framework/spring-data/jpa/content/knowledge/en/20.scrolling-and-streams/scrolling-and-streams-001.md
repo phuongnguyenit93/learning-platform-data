@@ -1,4 +1,4 @@
-# Limitations of Offset Pagination as Data Grows
+# Limits of offset pagination at scale
 
 Offset pagination is a familiar pagination approach: the application sends a page number and a page size, and Spring Data JPA translates them into a limit and an offset in the query. This approach is simple, supports jumping directly to any page, and works well for moderately sized lists. When data grows large or users navigate to very deep pages, the cost can increase significantly because the database must locate and discard many rows before returning the requested page.
 

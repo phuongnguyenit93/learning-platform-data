@@ -20,8 +20,7 @@ public static <T extends Comparable<? super T>>
 Comparator<T> reverseOrder()
 
 // Đảo thứ tự của comparator đã cung cấp.
-public static <T> Comparator<T>
-Comparator<T> reverseOrder(Comparator<T> cmp)
+public static <T> Comparator<T> reverseOrder(Comparator<T> cmp)
 ```
 
 Cách dùng:

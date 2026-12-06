@@ -1,4 +1,4 @@
-# Configuring @SequenceGenerator and Key Value Allocation in Spring Data JPA
+# Configuring @SequenceGenerator and allocation sizes
 
 ## 1. What Is a Sequence-Generated Primary Key?
 

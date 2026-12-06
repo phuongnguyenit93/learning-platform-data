@@ -1,4 +1,4 @@
-# Actuator Security Behavior with and without Spring Security
+# Actuator security behavior with and without Spring Security
 
 ## 1. Starting from Two Different Questions
 

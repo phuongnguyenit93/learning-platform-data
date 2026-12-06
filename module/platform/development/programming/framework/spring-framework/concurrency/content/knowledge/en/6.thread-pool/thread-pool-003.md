@@ -1,4 +1,4 @@
-# queueCapacity and Internal Queue Selection in ThreadPoolTaskExecutor
+# queueCapacity and Internal Queue Selection
 
 ## 1. Why Does queueCapacity Matter?
 

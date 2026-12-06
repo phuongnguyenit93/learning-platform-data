@@ -1,4 +1,4 @@
-# TaskDecorator Wraps Tasks to Set Up and Clean Up Context
+# Wrapping Tasks with TaskDecorator to Set and Clear Context
 
 ## 1. Why Can Asynchronous Tasks Lose Context?
 

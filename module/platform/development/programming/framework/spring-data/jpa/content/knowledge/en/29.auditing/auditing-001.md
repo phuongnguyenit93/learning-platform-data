@@ -1,4 +1,4 @@
-# Enabling Auditing with @EnableJpaAuditing
+# Enabling auditing with @EnableJpaAuditing
 
 ## 1. What is Auditing in Spring Data JPA?
 

@@ -1,4 +1,4 @@
-# Type Conversion with ApplicationConversionService and @EndpointConverter
+# Type conversion with ApplicationConversionService and @EndpointConverter
 
 ## 1. Why Does an Endpoint Need a Type Conversion Step?
 

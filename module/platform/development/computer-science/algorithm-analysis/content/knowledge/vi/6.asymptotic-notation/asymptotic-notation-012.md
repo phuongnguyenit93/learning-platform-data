@@ -1,4 +1,4 @@
-+# Ký hiệu Õ và O* cùng những thừa số bị ẩn
+# Ký hiệu Õ và O* cùng những thừa số bị ẩn
 
 ## Mục tiêu học tập
 

@@ -1,3 +1,3 @@
-menuLevel1: Health tùy chỉnh
-menuLevel2: Xây dựng ReactiveHealthIndicator mà không chặn luồng xử lý reactive
+menuLevel1: Custom Health Indicators
+menuLevel2: Building non-blocking ReactiveHealthIndicator implementations
 status: TRANSLATE

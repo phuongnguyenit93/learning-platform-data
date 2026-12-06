@@ -1,4 +1,4 @@
-# findAll, findAllById, and Limits When Reading Large Datasets
+# findAll, findAllById, and risks on large datasets
 
 Spring Data JPA provides findAll() to read all entities managed by a repository and findAllById(Iterable<ID>) to read entities whose IDs are in an input set. Both methods are convenient for ordinary CRUD, but can cause high memory usage, excessive SQL, or slowness on large datasets.
 

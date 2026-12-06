@@ -291,7 +291,7 @@ Xung đột `static import` được giải quyết theo **loại thành viên**
 
 ### Tài liệu tham khảo
 
-- [Java Language Specification, `7.5.3 — Single-Static-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.3).
-- [Java Language Specification, `7.5.4 — Static-Import-on-Demand Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.4).
-- [Java Language Specification, `6.4.1 — Shadowing](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.4.1).
-- [Java Language Specification, `15.12.2 — Method Signature Selection](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2).
+- [Java Language Specification, §7.5.3 — Single-Static-Import Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.3).
+- [Java Language Specification, §7.5.4 — Static-Import-on-Demand Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html#jls-7.5.4).
+- [Java Language Specification, §6.4.1 — Shadowing](https://docs.oracle.com/javase/specs/jls/se25/html/jls-6.html#jls-6.4.1).
+- [Java Language Specification, §15.12.2 — Method Signature Selection](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2).

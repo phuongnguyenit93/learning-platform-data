@@ -1,4 +1,4 @@
-# Reading and Configuring W3C or B3 Context Propagation Formats
+# Configuring W3C Trace Context vs. B3 propagation headers
 
 ## 1. Why Do Two Services Still Create Two Traces When Both Have Tracing?
 

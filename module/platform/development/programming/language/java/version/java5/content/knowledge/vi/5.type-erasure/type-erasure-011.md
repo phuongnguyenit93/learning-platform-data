@@ -534,11 +534,11 @@ Hãy đề xuất chữ ký có generic phù hợp nếu mục tiêu là (a) ch�
 
 ## 14. Tài liệu chuẩn để tra cứu
 
-- [Java Language Specification `4.12.2 — Variables of Reference Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.2): mô tả chính thức về *heap pollution*.
-- [Java Language Specification `4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): cách xóa tham số kiểu.
-- [Java Language Specification `4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): ranh giới giữa các kiểu có thể và không thể kiểm tra đầy đủ lúc chạy.
-- [Java Language Specification `5.5.2 — Checked and Unchecked Narrowing Reference Conversions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.5.2): điều kiện xuất hiện unchecked cast.
-- [Java Language Specification `8.4.1 — Formal Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1): varargs có kiểu non-reifiable.
+- [Java Language Specification §4.12.2 — Variables of Reference Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.12.2): mô tả chính thức về *heap pollution*.
+- [Java Language Specification §4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): cách xóa tham số kiểu.
+- [Java Language Specification §4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): ranh giới giữa các kiểu có thể và không thể kiểm tra đầy đủ lúc chạy.
+- [Java Language Specification §5.5.2 — Checked and Unchecked Narrowing Reference Conversions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.5.2): điều kiện xuất hiện unchecked cast.
+- [Java Language Specification §8.4.1 — Formal Parameters](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.1): varargs có kiểu non-reifiable.
 - [API `SafeVarargs` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SafeVarargs.html): trách nhiệm và điều kiện áp dụng annotation.
 - [API `Collections.checkedList` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#checkedList(java.util.List,java.lang.Class)): wrapper kiểm tra kiểu khi chèn phần tử.
 - [`javac` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): các tùy chọn `-Xlint` và `-Werror`.

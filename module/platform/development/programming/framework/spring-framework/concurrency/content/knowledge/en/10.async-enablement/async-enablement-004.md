@@ -1,4 +1,4 @@
-# void, Future, and CompletableFuture Return Types of @Async in Spring Framework
+# Supported Return Types: void, Future, and CompletableFuture
 
 `@Async` allows Spring to hand off a method call to an executor so the work executes asynchronously. However, the method's **return type** determines whether the caller receives completion signals, results, and exceptions. With the Spring Framework, the three most common types are **`void`**, **`Future<T>`**, and **`CompletableFuture<T>`**. They differ not only in syntax, but also in how processing flows are structured, how errors are observed, and how timeouts, cancellation, and multi-task coordination work.
 

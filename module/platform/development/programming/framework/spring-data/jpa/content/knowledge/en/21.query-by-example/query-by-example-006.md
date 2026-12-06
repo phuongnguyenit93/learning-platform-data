@@ -1,4 +1,4 @@
-# Searching, Counting, Checking Existence, and Paginating with Example
+# Finding, counting, checking existence, and paging with Example
 
 **Query by Example (QBE)** is a way to build dynamic queries from a sample object (probe). Instead of writing a repository method for each filter combination or manually assembling JPQL, the application creates an entity with the desired fields, configures matching rules with `ExampleMatcher`, and wraps them in an `Example<T>`.
 

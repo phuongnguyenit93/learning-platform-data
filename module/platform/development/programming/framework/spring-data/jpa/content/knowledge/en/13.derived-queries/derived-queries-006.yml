@@ -1,3 +1,3 @@
-menuLevel1: Truy vấn theo tên
-menuLevel2: Tìm chuỗi bằng Like, Containing, StartingWith và EndingWith
+menuLevel1: Derived Query Methods
+menuLevel2: String matching with Like, Containing, StartingWith, and EndingWith
 status: TRANSLATE

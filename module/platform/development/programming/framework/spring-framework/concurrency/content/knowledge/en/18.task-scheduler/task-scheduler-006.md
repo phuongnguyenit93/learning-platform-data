@@ -1,4 +1,4 @@
-# The Scheduler's Clock and the Meaning of Time Used
+# Scheduler Clock and Time-Source Semantics
 
 > **Topic:** Spring Framework – concurrency  
 > **Group:** TaskScheduler  

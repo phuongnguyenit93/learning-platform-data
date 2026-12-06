@@ -1,4 +1,4 @@
-# Mapping One-to-One with @OneToOne
+# One-to-one mapping with @OneToOne
 
 ## 1. Objectives
 

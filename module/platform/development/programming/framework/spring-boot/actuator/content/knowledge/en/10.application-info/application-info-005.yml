@@ -1,3 +1,3 @@
-menuLevel1: Thông tin ứng dụng
-menuLevel2: Đọc thông tin commit từ git.properties và lựa chọn chế độ công bố
+menuLevel1: Application Info
+menuLevel2: Surfacing commit details from git.properties and detail modes
 status: TRANSLATE

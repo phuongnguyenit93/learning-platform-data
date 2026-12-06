@@ -1,4 +1,4 @@
-# Distinguishing Query Result DTOs from Update Request DTOs
+# Distinguishing query-response DTOs from update-command DTOs
 
 ## Objectives
 

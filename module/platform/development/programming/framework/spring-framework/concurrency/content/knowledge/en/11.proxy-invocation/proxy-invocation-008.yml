@@ -1,3 +1,3 @@
-menuLevel1: Proxy và lời gọi
-menuLevel2: Giới hạn khởi tạo sớm khi dùng AsyncConfigurer
+menuLevel1: Proxies and Invocation
+menuLevel2: Early Initialization Pitfalls When Implementing AsyncConfigurer
 status: TRANSLATE

@@ -1,3 +1,3 @@
-menuLevel1: Thủ tục lưu trữ
-menuLevel2: Gọi thủ tục bằng EntityManager khi cần điều khiển chi tiết
+menuLevel1: Stored Procedures
+menuLevel2: Calling procedures via EntityManager for fine-grained control
 status: TRANSLATE

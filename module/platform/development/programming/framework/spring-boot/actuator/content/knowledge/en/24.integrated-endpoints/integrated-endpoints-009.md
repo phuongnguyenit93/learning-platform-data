@@ -1,4 +1,4 @@
-# Evaluating Dependency, Bean, and Access Conditions for Each Built-in Endpoint
+# Evaluating dependencies, beans, and access rules per built-in endpoint
 
 ## 1. An Endpoint URL Works Thanks to Several Distinct Conditions
 

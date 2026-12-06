@@ -1,4 +1,4 @@
-# Distinguishing Objects Created with new from Injected Beans
+# Manually Instantiated Objects (new) vs. Container-Injected Beans
 
 ## 1. Goal: Following the Exact Object a Call Actually Goes Through
 

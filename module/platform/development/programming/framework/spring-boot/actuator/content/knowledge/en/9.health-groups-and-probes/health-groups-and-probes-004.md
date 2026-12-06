@@ -1,4 +1,4 @@
-# Distinguishing Liveness, Readiness, and Startup Probes
+# Distinguishing liveness, readiness, and startup probes
 
 ## 1. Three Checks Answer Three Different Questions
 

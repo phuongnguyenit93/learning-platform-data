@@ -1,4 +1,4 @@
-# Building Customer Management with CRUD, Validation, and DTOs Using Spring Data JPA
+# Building customer management with CRUD, validation, and DTOs
 
 ## 1. Objectives and Architecture
 

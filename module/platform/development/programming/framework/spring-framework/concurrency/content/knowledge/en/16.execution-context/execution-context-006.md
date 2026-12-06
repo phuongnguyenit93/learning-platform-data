@@ -1,4 +1,4 @@
-# ContextPropagatingTaskDecorator and Context Library Integration Requirements
+# ContextPropagatingTaskDecorator and Context-Propagation Setup
 
 ## 1. The Problem: Why Does Context Disappear When Switching to a Worker Thread?
 

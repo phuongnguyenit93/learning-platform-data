@@ -1,4 +1,4 @@
-# Separating Persistence Entities from DTOs and Response Models
+# Separating persistence Entities from DTOs and response models
 
 In a Spring Data JPA application, an Entity represents state managed by the persistence layer, whereas a DTO (Data Transfer Object) represents data crossing boundaries between layers or between the API and clients. The two models serve different purposes, so Entities should not be used as the request body or JSON response for every endpoint.
 

@@ -1,4 +1,4 @@
-# Default poolSize and the Impact of Long-Running Work in Spring TaskScheduler
+# Default poolSize and Impact of Long-Running Tasks
 
 ## 1. The Real-World Problem: One Long Job Delays Another
 

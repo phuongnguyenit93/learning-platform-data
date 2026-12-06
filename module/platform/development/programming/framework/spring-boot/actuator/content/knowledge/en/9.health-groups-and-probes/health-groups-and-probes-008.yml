@@ -1,3 +1,3 @@
-menuLevel1: Nhóm health và probe
-menuLevel2: Công bố probe trên cổng chính với /livez, /readyz hoặc additional-path
+menuLevel1: Health Groups and Probes
+menuLevel2: Exposing probes on the main port via /livez, /readyz, or additional-path
 status: TRANSLATE

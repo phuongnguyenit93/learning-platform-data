@@ -1,4 +1,4 @@
-# Distinguishing Declared Configuration from Actual Bound Values
+# Declared config text vs. actually bound runtime values
 
 In a Spring Boot application, the line `timeout: 1s` in YAML only indicates one place where configuration was declared. It is not sufficient to conclude what value the Java object holds, and even less sufficient to conclude what timeout the library applies to each request.
 

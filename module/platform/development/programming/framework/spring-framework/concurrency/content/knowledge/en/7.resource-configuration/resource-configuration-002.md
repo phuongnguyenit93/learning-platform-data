@@ -1,4 +1,4 @@
-# Choosing Thread Counts for CPU-Bound and I/O-Waiting Tasks
+# Sizing Pools for CPU-Bound vs. I/O-Bound Tasks
 
 **Module:** Spring Framework - concurrency  
 **Knowledge Group:** Resource Configuration  

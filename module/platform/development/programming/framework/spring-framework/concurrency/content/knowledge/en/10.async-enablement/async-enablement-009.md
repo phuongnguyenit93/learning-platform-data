@@ -1,4 +1,4 @@
-# Role of `AsyncAnnotationBeanPostProcessor` in Spring Framework
+# Role of AsyncAnnotationBeanPostProcessor
 
 ## Objectives
 

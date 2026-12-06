@@ -1,4 +1,4 @@
-# Order of schema.sql, data.sql, and Spring Boot Data Initialization
+# Execution order of schema.sql, data.sql, and Spring Boot initialization
 
 Spring Boot can initialize a database using SQL scripts, Hibernate/JPA, or migration tools such as Flyway and Liquibase. These mechanisms execute at different times. Without understanding their ordering, an application may encounter errors such as data.sql running before tables exist, Hibernate recreating the schema after scripts have loaded data, or multiple mechanisms attempting to create the same table.
 

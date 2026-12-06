@@ -1,4 +1,4 @@
-# Using Java Records as DTO Projections in Spring Data JPA
+# Using Java records as DTO projections
 
 ## 1. What Is a DTO Projection?
 

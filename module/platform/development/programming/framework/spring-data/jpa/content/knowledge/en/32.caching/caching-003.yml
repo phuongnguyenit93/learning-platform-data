@@ -1,3 +1,3 @@
-menuLevel1: Bộ nhớ đệm
-menuLevel2: Chính sách truy cập cache cho Entity có thay đổi
+menuLevel1: Caching
+menuLevel2: Cache concurrency strategies for mutable Entities
 status: TRANSLATE

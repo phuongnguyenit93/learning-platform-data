@@ -1,4 +1,4 @@
-# Stale PersistenceContext After Bulk Update or Bulk Delete
+# Stale PersistenceContext after bulk updates or deletes
 
 Spring Data JPA allows executing bulk updates or deletes with JPQL to process many records in a single SQL statement. This approach is typically faster than loading each entity and modifying or deleting them one by one. However, bulk updates and bulk deletes act directly on the database and do not synchronize managed entities in the persistence context.
 

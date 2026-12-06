@@ -1,4 +1,4 @@
-# void Is Suitable When the Caller Does Not Need to Receive a Direct Result
+# Using void When Callers Do Not Need Direct Results
 
 In asynchronous programming with Spring Framework, there are tasks where the caller only needs to **request execution**, without needing to directly receive a result value from that call. For example: proactively warming a regenerable cache, collecting auxiliary statistics that do not affect the main transaction, or updating a component for performance optimization. For the right kind of work, an `@Async` method with a `void` return type is a simple choice with clear intent.
 

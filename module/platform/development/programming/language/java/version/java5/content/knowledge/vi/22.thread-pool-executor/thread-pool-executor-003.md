@@ -139,8 +139,6 @@ Khi gửi liên tiếp tác vụ:
 
 Số liệu trên là tình huống minh họa khi worker bận và không lấy task khỏi queue trong lúc gửi. Trong hệ thống thật, worker có thể hoàn tất hoặc lấy task đồng thời; vì thế ranh giới chính xác thay đổi theo thời điểm.
 
-<text></text>
-
 ## 5. Queue không giới hạn: vì sao maximumPoolSize thường không phát huy tác dụng?
 
 Ví dụ:

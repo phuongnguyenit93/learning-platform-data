@@ -1,4 +1,4 @@
-# Pageable, PageRequest, and the Zero-Based Page Index Convention
+# Pageable, PageRequest, and zero-based page indexing
 
 ## 1. Objectives
 

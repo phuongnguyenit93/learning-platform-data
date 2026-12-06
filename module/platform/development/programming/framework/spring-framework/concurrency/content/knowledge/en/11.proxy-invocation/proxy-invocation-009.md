@@ -1,4 +1,4 @@
-# Recognizing AspectJ Mode and Weaving Requirements When Another Option Is Needed
+# Recognizing AspectJ Mode and Weaving Requirements
 
 In the Spring Framework, `@Async` normally works through a **Spring AOP proxy**. When another bean calls a method annotated with `@Async` **through the proxy**, advice dispatches the work to an executor; however, when a method in the same bean calls `this.asyncMethod()`, the internal call does not pass through the proxy, so the advice is not triggered. This is an important limitation of `AdviceMode.PROXY`.
 

@@ -1,4 +1,4 @@
-# Creating a New Transaction Boundary in the Processing Bean When Business Logic Requires It
+# Starting a New Transaction Boundary in the Worker Bean
 
 ## Objectives
 

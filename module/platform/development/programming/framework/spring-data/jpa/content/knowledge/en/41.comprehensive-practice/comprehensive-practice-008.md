@@ -1,4 +1,4 @@
-# Combining Auditing, Change History, and Domain Events
+# Combining auditing, change history, and domain events
 
 A Spring Data JPA application often needs to answer three questions: who created or last modified the current record, what versions the data transitioned through over time, and what business event just occurred so other components can react. These three needs are related, yet they do not share a single mechanism.
 

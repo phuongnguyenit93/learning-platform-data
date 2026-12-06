@@ -83,7 +83,7 @@ Ví dụ với public Client, việc không gửi `Authorization: Basic ...` có
 
 | Mã lỗi | Vị trí phổ biến | Nội dung và nguyên nhân tiêu biểu |
 |---|---|---|
-| **`invalid_client`** | Token endpoint, theo RFC 6749 `5.2 | Client authentication thất bại: Client không được nhận biết, thiếu credential khi phải xác thực, credential sai, hoặc phương thức xác thực không được hỗ trợ. |
+| **`invalid_client`** | Token endpoint, theo RFC 6749 mục 5.2 | Client authentication thất bại: Client không được nhận biết, thiếu credential khi phải xác thực, credential sai, hoặc phương thức xác thực không được hỗ trợ. |
 | **`unauthorized_client`** | Authorization/token endpoint | Client được nhận diện/xác thực nhưng **không được phép dùng grant type** hoặc cách cấp quyền yêu cầu. |
 | **`invalid_grant`** | Token endpoint | Authorization code/refresh token/grant không hợp lệ, hết hạn, bị thu hồi, không khớp Client hoặc redirect URI, hoặc bị sử dụng lại. |
 | **`invalid_request`** | OAuth endpoint | Thiếu/sai định dạng tham số bắt buộc, lặp tham số, nhiều cơ chế authentication không hợp lệ hoặc request malformed. |
@@ -111,7 +111,7 @@ Vị trí báo lỗi và profile cụ thể rất quan trọng. Một Client có
 
 ### 5.1. `invalid_client` trong RFC 6749
 
-Theo RFC 6749 `5.2, khi token endpoint không chấp nhận Client authentication, AS có thể trả một JSON error response chứa `error=invalid_client`. **Mã HTTP không phải lúc nào cũng cố định là 401**.
+Theo RFC 6749 mục 5.2, khi token endpoint không chấp nhận Client authentication, AS có thể trả một JSON error response chứa `error=invalid_client`. **Mã HTTP không phải lúc nào cũng cố định là 401**.
 
 Quy tắc quan trọng của tiêu chuẩn:
 
@@ -203,7 +203,7 @@ Các nguyên nhân phổ biến gây lỗi:
 - Provider chỉ cho Client dùng phương thức khác, ví dụ `private_key_jwt` hoặc mTLS.
 - Client gửi thêm credential ở request body, tạo request có **nhiều phương thức xác thực** không hợp lệ.
 
-**RFC 6749 `2.3.1:** khi dùng HTTP Basic với client password, Client ID và secret cần được mã hóa bằng `application/x-www-form-urlencoded` theo đặc tả trước khi tạo credential Basic. Lỗi encoding có thể khiến mật khẩu đúng về mặt ký tự nhưng request vẫn không xác thực được.
+**RFC 6749 mục 2.3.1:** khi dùng HTTP Basic với client password, Client ID và secret cần được mã hóa bằng `application/x-www-form-urlencoded` theo đặc tả trước khi tạo credential Basic. Lỗi encoding có thể khiến mật khẩu đúng về mặt ký tự nhưng request vẫn không xác thực được.
 
 ### 6.2. `client_secret_post`
 

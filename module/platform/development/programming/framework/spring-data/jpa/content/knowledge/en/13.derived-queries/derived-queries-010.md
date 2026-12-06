@@ -1,4 +1,4 @@
-# Distinct, countDistinct, and the Real Semantics of Counting in Spring Data JPA
+# Distinct, countDistinct, and practical counting semantics
 
 ## 1. What does Distinct mean in data queries?
 

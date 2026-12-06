@@ -1,4 +1,4 @@
-# Traversing Multiple Windows and Managing Continuation Positions in Spring Data JPA
+# Iterating across windows and managing continuation tokens
 
 ## 1. What Is Scrolling and What Problem Does It Solve?
 

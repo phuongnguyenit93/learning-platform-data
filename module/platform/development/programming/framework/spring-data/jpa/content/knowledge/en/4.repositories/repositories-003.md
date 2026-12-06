@@ -1,4 +1,4 @@
-# Choosing an Interface by Version and Application Needs in Spring Data JPA
+# Choosing repository interfaces by Spring Data version and app needs
 
 Spring Data JPA provides multiple repository interfaces with overlapping functionality. Choosing the right interface ensures a repository exposes only the capabilities the application needs while avoiding compatibility issues when upgrading Spring Data. For typical JPA applications, `JpaRepository` is a convenient choice; when you need to restrict the API, optimize queries, or support dynamic queries, you can combine `Repository`, `CrudRepository`, `PagingAndSortingRepository`, `JpaSpecificationExecutor`, and related interfaces.
 

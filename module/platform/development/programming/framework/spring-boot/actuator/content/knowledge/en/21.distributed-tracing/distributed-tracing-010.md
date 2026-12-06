@@ -1,4 +1,4 @@
-# Distinguishing Baggage from Tags and Controlling Data Propagated Across Services
+# Baggage vs. span tags and controlling cross-service headers
 
 ## 1. Starting from a Request Traversing Multiple Services
 

@@ -1,4 +1,4 @@
-# ThreadPoolTaskExecutor Manages a Reusable Thread Pool in Spring Framework
+# ThreadPoolTaskExecutor Managing Reusable Thread Pools
 
 A Spring service may need to generate reports, send notifications, process documents, or call external services without holding the request-receiving thread until the work finishes. Creating `new Thread(...)` for every request is a poor strategy as task counts grow: platform threads require stacks, memory, and scheduling work; uncontrolled thread counts cause resource contention. **`ThreadPoolTaskExecutor`** is Spring's `TaskExecutor` implementation wrapping a **`java.util.concurrent.ThreadPoolExecutor`**, providing a pool of reusable workers, a queue, thread bounds, a rejection policy, and Spring-managed lifecycle.
 

@@ -1,4 +1,4 @@
-# Bounded Retries, Idempotency, and Fresh Transactions After Failure
+# Bounded retries, idempotency, and fresh transactions after failure
 
 ## Objectives
 

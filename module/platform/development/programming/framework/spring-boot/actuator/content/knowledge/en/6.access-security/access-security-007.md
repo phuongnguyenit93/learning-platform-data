@@ -1,4 +1,4 @@
-# Distinguishing Endpoint Access Authentication From Data Detail Visibility Permissions
+# Distinguishing endpoint access auth from detail visibility permissions
 
 ## 1. Successful Login Does Not Decide the Entire Response Content
 

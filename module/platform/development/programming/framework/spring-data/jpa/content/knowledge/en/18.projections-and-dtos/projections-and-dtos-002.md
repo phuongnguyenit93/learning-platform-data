@@ -1,4 +1,4 @@
-# Closed Interface Projections and Property Name Mapping
+# Closed interface projections and property-name mapping
 
 ## 1. What Is an Interface Projection?
 

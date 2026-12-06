@@ -1,4 +1,4 @@
-# How Spring Resolves a TaskExecutor or taskExecutor Bean When None Is Explicitly Configured
+# Default Lookup Order for TaskExecutor or taskExecutor Beans
 
 > **Module:** Spring Framework – concurrency  
 > **Parent Topic:** Enabling @Async  

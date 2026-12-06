@@ -1,4 +1,4 @@
-# Diagnosing `PropertyReferenceException` and Invalid Property Names in Spring Data JPA
+# PropertyReferenceException and invalid property paths
 
 When creating a repository method such as `findByEmail(...)`, Spring Data JPA does not look for a column named `email` in the database first. It **parses the method name into a property path on the Java entity**. If a matching path cannot be found, the application may report `PropertyReferenceException`: a classic symptom of a property naming error in derived queries, sort declarations, or other components based on property paths.
 

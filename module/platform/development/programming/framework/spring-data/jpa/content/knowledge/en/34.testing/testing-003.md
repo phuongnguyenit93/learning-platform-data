@@ -1,4 +1,4 @@
-# Creating Test Data With TestEntityManager
+# Seeding test data with TestEntityManager
 
 ## Objectives
 

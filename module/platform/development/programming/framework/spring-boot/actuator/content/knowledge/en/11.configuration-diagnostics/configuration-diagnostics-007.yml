@@ -1,3 +1,3 @@
-menuLevel1: Chẩn đoán cấu hình
-menuLevel2: Kiểm tra ánh xạ yêu cầu Servlet và Reactive bằng endpoint mappings
+menuLevel1: Configuration Diagnostics
+menuLevel2: Inspecting Servlet and Reactive routes via mappings
 status: TRANSLATE

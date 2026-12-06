@@ -1,4 +1,4 @@
-# UUID Generation and Version Compatibility Requirements for JPA and Hibernate
+# UUID generation and JPA/Hibernate version compatibility
 
 ## Objectives
 

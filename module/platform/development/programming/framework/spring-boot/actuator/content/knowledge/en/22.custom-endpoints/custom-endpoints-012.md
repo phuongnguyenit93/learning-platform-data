@@ -1,4 +1,4 @@
-# Checking Principal, SecurityContext, and Operation Permissions
+# Checking Principal, SecurityContext, and operation authorization
 
 ## 1. Knowing the Caller and Deciding Permissions Are Two Different Things
 

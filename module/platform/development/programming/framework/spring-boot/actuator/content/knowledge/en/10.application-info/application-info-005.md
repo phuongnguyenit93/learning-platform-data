@@ -1,4 +1,4 @@
-# Reading Commit Information from git.properties and Choosing Exposure Modes
+# Surfacing commit details from git.properties and detail modes
 
 ## 1. From Source Revision to Running Application Information
 

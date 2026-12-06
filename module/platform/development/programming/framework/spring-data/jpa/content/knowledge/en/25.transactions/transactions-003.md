@@ -1,4 +1,4 @@
-# Placing @Transactional on Services and Coordinating Multiple Repositories
+# Placing @Transactional on services to coordinate multiple Repositories
 
 **Module:** Spring Data JPA  
 **Knowledge Area:** Transactions

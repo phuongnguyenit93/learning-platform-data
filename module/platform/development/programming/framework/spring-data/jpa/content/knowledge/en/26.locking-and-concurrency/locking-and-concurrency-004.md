@@ -1,4 +1,4 @@
-# Pessimistic Locking and Choosing the Right LockModeType in Spring Data JPA
+# Pessimistic locking and appropriate LockModeType values
 
 ## Objectives
 

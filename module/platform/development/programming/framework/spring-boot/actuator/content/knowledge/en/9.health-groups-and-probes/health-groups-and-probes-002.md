@@ -1,4 +1,4 @@
-# Selecting Child Components of a Composite Indicator and Validating Membership
+# Selecting nested composite members and validating group membership
 
 This lesson uses Spring Boot 3.3.13 and Java 21. The goal is to select the right branch in a health check tree, understand the group's status after selection, and catch configurations that reference nonexistent members.
 

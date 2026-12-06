@@ -1,4 +1,4 @@
-# Querying by Parent Class and Handling Subclasses in Spring Data JPA
+# Querying by superclass and handling subclasses
 
 In an object-oriented model, multiple entities can share common attributes while still having distinct data and behavior. For example, Payment has subclasses CardPayment and BankTransfer. When querying Payment, an application often needs to retrieve all payment types; in other cases, it only wants card transactions or needs to filter on attributes present only in a subclass.
 

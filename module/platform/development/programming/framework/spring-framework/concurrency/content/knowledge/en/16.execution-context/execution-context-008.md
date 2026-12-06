@@ -1,4 +1,4 @@
-# Do Not Retain the Entire Request Object After the Request Has Ended
+# Avoiding Retaining Full Request Objects Beyond Request Lifetimes
 
 > **Module:** Spring Framework – concurrency  
 > **Knowledge group:** Execution Context  

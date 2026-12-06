@@ -1,3 +1,3 @@
-menuLevel1: Kiểu trả về đồng biến
-menuLevel2: Kiểu tĩnh và kiểu thực tế tại nơi gọi phương thức
-status: ''
+menuLevel1: Covariant Return Types
+menuLevel2: Static Type vs. Actual Runtime Type at Call Sites
+status: TRANSLATE

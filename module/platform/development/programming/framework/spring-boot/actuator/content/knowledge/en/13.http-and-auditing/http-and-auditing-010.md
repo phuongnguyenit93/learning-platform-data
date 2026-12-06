@@ -1,4 +1,4 @@
-# Filtering auditevents Queries by Principal, Timestamp, and Event Type
+# Querying auditevents by principal, timestamp, and event type
 
 ## 1. From audit history to the question to answer
 

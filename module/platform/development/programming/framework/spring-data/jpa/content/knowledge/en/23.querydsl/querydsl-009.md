@@ -1,4 +1,4 @@
-# Controlling Exposed Properties When Accepting Web Predicates
+# Controlling exposed properties for web-bound predicates
 
 ## Objectives
 

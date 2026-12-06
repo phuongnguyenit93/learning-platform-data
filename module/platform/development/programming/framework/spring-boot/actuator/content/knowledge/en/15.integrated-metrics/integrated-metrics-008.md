@@ -1,4 +1,4 @@
-# Monitoring Cache Hits, Misses, Size, and Cache Provider Support Conditions
+# Cache hit, miss, and size metrics across cache providers
 
 ## 1. What Are We Measuring in a Cached System?
 

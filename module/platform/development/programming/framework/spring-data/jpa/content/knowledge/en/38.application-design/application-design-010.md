@@ -1,4 +1,4 @@
-# Avoiding Oversized Repositories, Arbitrary Generic CRUD, and Redundant save() Calls
+# Avoiding bloated Repositories, indiscriminate generic CRUD, and redundant saves
 
 A repository is the boundary between the domain model and data storage. A well-designed repository exposes data operations meaningful to an aggregate or use case; it should not become a dumping ground for every query in the application or a blanket CRUD wrapper ignoring domain rules.
 

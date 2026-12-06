@@ -1,4 +1,4 @@
-# Declaring Queries with @Query
+# Declaring queries with @Query
 
 ## Objectives
 

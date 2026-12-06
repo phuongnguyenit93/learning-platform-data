@@ -1,4 +1,4 @@
-# Restricting Structural and Configuration Information Exposed in Production
+# Restricting structural and config endpoints in production
 
 Actuator helps operators observe a running application. The very data useful for diagnostics can also reveal how the system is organized: bean names, API paths, configuration sources, implementation classes, build info, or internal service addresses.
 

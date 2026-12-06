@@ -1,4 +1,4 @@
-# Controlling Meter Registration in Loops and Releasing Unneeded Meters
+# Preventing meter leaks in loops and removing stale meters
 
 ## 1. Two Questions That Must Be Separated
 

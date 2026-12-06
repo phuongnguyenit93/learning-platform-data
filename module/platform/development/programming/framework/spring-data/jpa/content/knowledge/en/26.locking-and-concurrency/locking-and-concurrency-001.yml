@@ -1,3 +1,3 @@
-menuLevel1: Khóa và đồng thời
-menuLevel2: Cập nhật mất dữ liệu và nhu cầu kiểm soát đồng thời
+menuLevel1: Locking and Concurrency
+menuLevel2: Lost updates and the need for concurrency control
 status: TRANSLATE

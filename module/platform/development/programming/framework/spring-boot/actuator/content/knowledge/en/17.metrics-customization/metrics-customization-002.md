@@ -1,4 +1,4 @@
-# Applying Naming Conventions and Understanding How Registries Transform Metric Names
+# Applying naming conventions and registry name normalization
 
 ## 1. A Metric Can Appear Under Different Names at Different Layers
 

@@ -835,7 +835,6 @@ Metrics không nên chứa **raw access token, refresh token, client secret ho�
 - [ ] Có runbook xử lý dữ liệu bị mất ngoài RPO, gồm tác động session/token.
 - [ ] Thử kịch bản mất một vùng, xóa nhầm, ransomware và hỏng backup.
 - [ ] Audit kết quả restore, ghi nhận checkpoint/epoch/cutover và postmortem.
-- [ ] Không chạy vòng Content QA của bước khác khi chỉ đang viết bài STEP 4.
 
 ## 30. Câu hỏi tự kiểm tra
 

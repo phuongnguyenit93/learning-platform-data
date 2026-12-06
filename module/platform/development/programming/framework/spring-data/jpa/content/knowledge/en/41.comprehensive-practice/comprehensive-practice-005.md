@@ -1,4 +1,4 @@
-# Reproducing N+1 and Comparing Mitigation Approaches in Spring Data JPA
+# Reproducing N+1 queries and comparing remediation strategies
 
 N+1 is a performance issue that occurs when one query fetches a list of parent entities and the application then issues an additional query per entity to load related data. With N parent entities, the total number of queries is typically 1 + N. Data may still be correct and functional tests still pass, but response times grow rapidly as record counts increase or when the database sits across a network.
 

@@ -1,4 +1,4 @@
-# Verifying the Spring Boot, Micrometer, and Exporter Library Version Set
+# Aligning Spring Boot, Micrometer, and exporter library versions
 
 An application can compile cleanly yet fail at startup with a missing class or missing method error in metrics. In other cases, the application still runs, yet the exporter library uses a different line than the sample code. To handle this properly, inspect the entire dependency set rather than looking at a single version line.
 

@@ -1,4 +1,4 @@
-# Applying Query Hints and Provider-Dependent Limitations
+# Applying query hints and provider-specific limitations
 
 ## Objectives
 

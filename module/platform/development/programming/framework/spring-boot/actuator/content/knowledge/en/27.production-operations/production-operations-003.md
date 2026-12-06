@@ -1,4 +1,4 @@
-# Building Dashboards for Traffic, Errors, Latency, and Resource Usage
+# Building RED/USE dashboards for traffic, errors, latency, and resources
 
 ## 1. Dashboards Must Support Operational Decisions
 

@@ -1,4 +1,4 @@
-# Avoiding Double Task Submission When Using Both `@Async` and `supplyAsync()`
+# Avoiding Double Submission When Mixing @Async and supplyAsync()
 
 **Module:** Spring Framework - concurrency  
 **Knowledge Group:** CompletableFuture Composition  

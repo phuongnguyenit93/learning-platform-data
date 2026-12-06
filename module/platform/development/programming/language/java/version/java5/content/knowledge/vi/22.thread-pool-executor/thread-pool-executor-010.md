@@ -458,12 +458,14 @@ Hãy giới hạn concurrency theo năng lực của dependency, không chỉ th
 
 Một công thức kinh nghiệm thường dùng để hình dung mức worker:
 
-`N_{threads} \\approx N_{cpu} \\times U_{target} \\times (1 + W/C)`
+\[
+N_{\text{threads}} \approx N_{\text{cpu}} \times U_{\text{target}} \times \left(1 + \frac{W}{C}\right)
+\]
 
 Trong đó:
 
-- `N_{cpu}`: số CPU khả dụng.
-- `U_{target}`: mức sử dụng CPU mục tiêu, từ 0 đến 1.
+- `N_cpu`: số CPU khả dụng.
+- `U_target`: mức sử dụng CPU mục tiêu, từ 0 đến 1.
 - `W`: thời gian chờ trung bình của một tác vụ.
 - `C`: thời gian CPU thực sự xử lý một tác vụ.
 
@@ -484,12 +486,14 @@ Queue capacity không nên được chọn chỉ vì một con số tròn đẹp
 
 Trong một hệ thống ổn định, định luật Little biểu diễn:
 
-`L = \\lambda \\times W`
+\[
+L = \lambda \times W
+\]
 
 Trong đó:
 
 - `L` là số công việc trung bình đang nằm trong hệ thống.
-- `\\lambda` là tốc độ hoàn tất trung bình (công việc/giây).
+- `λ` là tốc độ hoàn tất trung bình (công việc/giây).
 - `W` là thời gian trung bình một công việc ở trong hệ thống.
 
 Ví dụ, nếu hệ thống hoàn tất trung bình 40 tác vụ/giây và một tác vụ ở trong hệ thống trung bình 0,5 giây, số công việc trung bình trong hệ thống là khoảng 20.
@@ -500,7 +504,9 @@ Công thức này giúp liên hệ throughput, số việc đang tồn tại và
 
 Nếu có `N` worker và mỗi worker hoàn tất trung bình `μ` task/giây trong điều kiện tải đại diện, throughput tổng gần đúng khi pool luôn bận là `N × μ`. Queue chứa `Q` task có thể tạo ra thời gian chờ cỡ:
 
-`W_{queue} \\approx \\frac{Q}{N \\times \\mu}`
+\[
+W_{\text{queue}} \approx \frac{Q}{N \times \mu}
+\]
 
 Đây là phép ước lượng thô để kiểm tra mức backlog có phù hợp với deadline không. Nó không tính đầy đủ phân phối service time, tác vụ ưu tiên, worker không đồng đều, GC pause hoặc các dependency bị nghẽn.
 

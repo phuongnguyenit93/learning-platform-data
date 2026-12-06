@@ -1,4 +1,4 @@
-# Maintaining Order with `@OrderBy` and `@OrderColumn`
+# Maintaining collection order with @OrderBy and @OrderColumn
 
 In Spring Data JPA, a collection relationship can hold many elements, yet **the order when read back from the database is not naturally guaranteed**. Simply declaring `List<T>` is not enough to tell JPA that element positions must be persisted. Two standard Jakarta Persistence annotations address two different needs:
 

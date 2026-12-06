@@ -1,4 +1,4 @@
-# CASE, COALESCE, NULLIF Expressions and Standard Functions in JPQL
+# CASE, COALESCE, NULLIF, and standard JPQL functions
 
 JPQL allows expressing conditional logic, handling null values, and transforming data directly inside a query. Three expressions—`CASE`, `COALESCE`, and `NULLIF`—are especially useful when classifying results, choosing fallback values, or preventing invalid calculations. JPQL also provides standard functions for working with strings, numbers, dates/times, collections, and aggregates.
 

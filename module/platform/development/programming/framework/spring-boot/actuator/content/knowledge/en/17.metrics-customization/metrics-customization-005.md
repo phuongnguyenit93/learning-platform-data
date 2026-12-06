@@ -1,4 +1,4 @@
-# Enabling or Disabling Metric Groups with management.metrics.enable
+# Enabling or disabling metric prefixes with management.metrics.enable
 
 ## 1. Controlling Which Metrics the Registry Accepts
 

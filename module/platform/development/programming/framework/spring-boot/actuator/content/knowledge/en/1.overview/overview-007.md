@@ -1,4 +1,4 @@
-# Support Scope Across Servlet, Reactive, and Non-Web Applications
+# Support across Servlet, Reactive, and non-web applications
 
 ## 1. Separating Operational Capabilities from Access Mechanisms
 

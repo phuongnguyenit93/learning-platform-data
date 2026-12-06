@@ -1,3 +1,3 @@
-menuLevel1: I/O và tính cục bộ
-menuLevel2: Các tham số N, M, B trong mô hình bộ nhớ ngoài
-status: ''
+menuLevel1: I/O and Locality
+menuLevel2: Parameters N, M, and B in the external memory model
+status: TRANSLATE

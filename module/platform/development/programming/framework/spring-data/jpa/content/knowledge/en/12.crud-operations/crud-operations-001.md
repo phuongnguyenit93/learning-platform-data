@@ -1,4 +1,4 @@
-# save and How persist or merge Is Chosen in Spring Data JPA
+# save and how persist vs merge is chosen
 
 ## 1. What Does save() Actually Do?
 

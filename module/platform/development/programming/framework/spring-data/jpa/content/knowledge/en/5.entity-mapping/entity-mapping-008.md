@@ -1,4 +1,4 @@
-# Mapping Enums with STRING, ORDINAL, and Ordering Change Risks
+# Mapping enums with STRING vs ORDINAL and reordering risks
 
 ## Objectives
 

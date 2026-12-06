@@ -1,4 +1,4 @@
-# Spring Data Envers, RevisionRepository, and the Hibernate Envers Requirement
+# Spring Data Envers, RevisionRepository, and Hibernate Envers setup
 
 Spring Data Envers connects Hibernate Envers' history-querying capabilities with the Spring Data JPA repository model. Hibernate Envers records versions of entities marked for auditing; Spring Data Envers provides RevisionRepository to read those revisions using familiar methods such as finding the latest revision, finding state at a specific revision, and paginating history.
 

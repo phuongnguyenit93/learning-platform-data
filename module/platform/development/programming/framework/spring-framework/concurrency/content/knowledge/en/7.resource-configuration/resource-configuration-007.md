@@ -1,4 +1,4 @@
-# Configuring TaskExecutor and TaskScheduler via @Bean or the XML task Namespace
+# Configuring via @Bean or the XML task Namespace
 
 ## 1. Purpose of Configuring Concurrency Resources
 

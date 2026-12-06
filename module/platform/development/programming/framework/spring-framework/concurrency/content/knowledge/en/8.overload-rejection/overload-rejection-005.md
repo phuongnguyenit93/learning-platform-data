@@ -1,4 +1,4 @@
-# DiscardPolicy, DiscardOldestPolicy, and the Risk of Losing Work
+# DiscardPolicy, DiscardOldestPolicy, and Silent Work Loss Risks
 
 ## 1. The Real-World Problem: Task Submitted Yet Never Executed
 

@@ -1,4 +1,4 @@
-# Building a HealthIndicator for an Application-Specific Component
+# Implementing a custom HealthIndicator for app-specific dependencies
 
 ## 1. When Connections Are Healthy but Functionality Is Still Unusable
 

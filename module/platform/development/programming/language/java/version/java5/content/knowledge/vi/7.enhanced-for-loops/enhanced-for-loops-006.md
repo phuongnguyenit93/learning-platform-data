@@ -550,7 +550,7 @@ while (iterator.hasNext()) {
 
 Hai ví dụ trên cần import các loại dữ liệu tương ứng; phương thức `removeIf` và method reference là những bổ sung từ Java 8. Fail-fast là cơ chế giúp phát hiện lỗi trong những tình huống thường gặp, **không phải** bảo đảm phát hiện mọi sửa đổi đồng thời. Để xử lý đa luồng cần cách đồng bộ hoặc collection được thiết kế cho truy cập đồng thời.
 
-**Lưu ý về thứ tự:** thay đổi cấu trúc khi duyệt không chỉ có nguy cơ ném ngoại lệ; còn có thể làm giả định “đang duyệt một danh sách cố định” trở nên không đúng. Với `LinkedHashMap` access-order, ngay cả `get()@ cũng có thể cập nhật thứ tự và tác động đến iterator đang hoạt động.
+**Lưu ý về thứ tự:** thay đổi cấu trúc khi duyệt không chỉ có nguy cơ ném ngoại lệ; còn có thể làm giả định “đang duyệt một danh sách cố định” trở nên không đúng. Với `LinkedHashMap` access-order, ngay cả `get()` cũng có thể cập nhật thứ tự và tác động đến iterator đang hoạt động.
 
 ## 11. Collection đồng thời: đừng nhầm thứ tự với snapshot và tính nhất quán
 

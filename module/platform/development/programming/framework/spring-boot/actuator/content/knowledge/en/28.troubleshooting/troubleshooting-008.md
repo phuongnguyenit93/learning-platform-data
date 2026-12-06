@@ -1,4 +1,4 @@
-# Handling Metric Name or Tag Differences Between the Metrics Endpoint and Exporters
+# Resolving metric name and tag mismatches between /metrics and exporters
 
 ## 1. Why Does the Same Measurement Have Multiple Names?
 

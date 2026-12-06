@@ -1,4 +1,4 @@
-# Package Organization and Entity / Repository Scanning Scope in Spring Data JPA
+# Package structure and Entity/Repository component scanning
 
 ## 1. Why Package Organization and Scan Configuration Matter
 

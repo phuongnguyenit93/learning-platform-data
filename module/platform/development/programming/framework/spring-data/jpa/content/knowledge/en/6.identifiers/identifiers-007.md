@@ -1,4 +1,4 @@
-# Composite Keys with @EmbeddedId and @IdClass
+# Composite keys with @EmbeddedId and @IdClass
 
 ## 1. Objectives
 

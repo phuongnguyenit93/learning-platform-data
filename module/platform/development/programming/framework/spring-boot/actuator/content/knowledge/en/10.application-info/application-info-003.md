@@ -1,4 +1,4 @@
-# Exposing Selected Information from info.* in the Response
+# Exposing selected info.* properties in the payload
 
 ## 1. What Does Selecting Application Information Mean?
 

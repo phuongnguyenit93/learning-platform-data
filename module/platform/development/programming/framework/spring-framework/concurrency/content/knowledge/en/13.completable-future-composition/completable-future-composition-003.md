@@ -1,4 +1,4 @@
-# allOf() Waits for Multiple Tasks and How to Collect Typed Results
+# Awaiting Multiple Tasks with allOf() and Collecting Typed Results
 
 ## 1. Why Is allOf() Needed?
 

@@ -1,4 +1,4 @@
-# GROUP BY, HAVING, and Aggregate Functions
+# GROUP BY, HAVING, and aggregate functions
 
 JPQL is not limited to retrieving individual entities. You can also group data, calculate total revenue, count orders, compute averages, and filter groups by aggregate conditions. Three clauses commonly work together: **GROUP BY**, **HAVING**, and aggregate functions such as **COUNT**, **SUM**, **AVG**, **MIN**, and **MAX**.
 

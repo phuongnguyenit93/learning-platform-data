@@ -1,4 +1,4 @@
-# How the Health Endpoint Represents Application Health
+# How the health endpoint models application health
 
 ## 1. From "process is still running" to "is the application healthy?"
 

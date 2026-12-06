@@ -1705,6 +1705,7 @@ caseStudy:
       - parameters-and-results-008
       - parameters-and-results-009
       - troubleshooting-009
+      - parameters-and-results-010
   - index: 6
     situation: Đội vận hành chạy existsById trước khi thêm mã vận đơn mới; hai giao dịch đồng thời cùng thấy chưa
       tồn tại và tạo ra xung đột unique constraint lúc lưu.
@@ -1887,6 +1888,7 @@ caseStudy:
       - bulk-operations-006
       - events-003
       - events-005
+      - auditing-008
   - index: 9
     situation: Ứng dụng tích hợp sử dụng @Query JPQL với tên class entity đã đổi nhưng tên bảng SQL giữ nguyên;
       repository khởi tạo lỗi vì truy vấn vẫn tham chiếu tên entity cũ.
@@ -1937,6 +1939,7 @@ caseStudy:
       - named-queries-008
       - named-queries-001
       - troubleshooting-003
+      - entity-mapping-010
   - index: 10
     situation: Nhóm phát triển dùng JPQL JOIN giữa Order và Customer để lấy dữ liệu báo cáo; điều kiện lọc ở WHERE
       khiến những order chưa gắn khách bị bỏ khỏi kết quả ngoài ý định.
@@ -2464,7 +2467,6 @@ caseStudy:
     readmeRelated:
       anchorList:
       - derived-queries-005
-      - derived-queries-014
       - jpql-002
       - jpql-003
       - jpql-009
@@ -2912,6 +2914,8 @@ caseStudy:
       - performance-009
       - performance-007
       - troubleshooting-003
+      - entity-lifecycle-002
+      - bulk-operations-003
   - index: 27
     situation: Ứng dụng dùng native update để cộng tồn kho theo ID; hai hệ thống khác nhau cùng thay đổi tồn kho
       và bảng lịch sử ứng dụng không phản ánh được tác động trực tiếp này.
@@ -4095,7 +4099,6 @@ caseStudy:
       \ + `MockMvc`.\n"
     readmeRelated:
       anchorList:
-      - parameters-and-results-010
       - projections-and-dtos-002
       - projections-and-dtos-004
       - projections-and-dtos-009
@@ -4186,7 +4189,6 @@ caseStudy:
       \ tra câu SQL phát sinh chỉ chứa `id, first_name, last_name`, hoàn toàn vắng bóng cột `heavy_bio_blob`.\n"
     readmeRelated:
       anchorList:
-      - parameters-and-results-010
       - projections-and-dtos-003
       - projections-and-dtos-005
       - performance-004
@@ -4247,7 +4249,6 @@ caseStudy:
       \ khác tập cột công khai, ưu tiên tách hai DTO/endpoint riêng thay vì phơi dynamic projection qua query param.\n"
     readmeRelated:
       anchorList:
-      - parameters-and-results-010
       - projections-and-dtos-008
   - index: 21
     situation: Ứng dụng tạo interface projection trên native query; alias cột có dấu gạch dưới không khớp tên property
@@ -5481,7 +5482,6 @@ caseStudy:
       - transactions-012
       - transactions-001
       - transactions-003
-      - multiple-data-sources-005
       - multiple-data-sources-006
   - index: 4
     situation: Ứng dụng dùng @Transactional(readOnly=true) cho hàm truy vấn rồi gọi một method sửa entity bên trong;
@@ -5545,7 +5545,6 @@ caseStudy:
       - transactions-008
       - transactions-002
       - transactions-003
-      - bulk-operations-003
       - performance-009
       - multiple-data-sources-007
   - index: 5
@@ -5668,8 +5667,6 @@ caseStudy:
       - transactions-004
       - transactions-005
       - transactions-001
-      - transactions-008
-      - bulk-operations-003
       - bulk-operations-010
       - multiple-data-sources-001
       - multiple-data-sources-007
@@ -5739,9 +5736,9 @@ caseStudy:
       - events-006
       - events-007
       - events-009
-      - multiple-data-sources-005
       - multiple-data-sources-006
       - comprehensive-practice-008
+      - events-008
   - index: 8
     situation: Nhóm đặt @Transactional trên controller rồi gọi API đối tác kéo dài; connection database và lock
       bị giữ qua thời gian chờ mạng khiến throughput giảm.
@@ -5995,13 +5992,13 @@ caseStudy:
       - overview-004
       - jpa-infrastructure-002
       - repositories-002
-      - repositories-005
       - entity-lifecycle-005
       - entity-lifecycle-010
       - crud-operations-010
       - transactions-009
       - transactions-001
       - transactions-003
+      - events-008
   - index: 12
     situation: Nhóm đọc entity trong transaction rồi gọi EntityManager.clear; phần thay đổi chưa được flush trên
       entity bị detach và không được ghi sau khi kết thúc service.
@@ -6063,6 +6060,7 @@ caseStudy:
       - performance-009
       - troubleshooting-006
       - troubleshooting-007
+      - entity-lifecycle-002
   - index: 13
     situation: Ứng dụng có phương thức nghiệp vụ với propagation REQUIRES_NEW để ghi audit; nghiệp vụ chính rollback
       nhưng bản ghi audit đã commit khiến báo cáo trạng thái phải diễn giải rõ sự khác biệt.
@@ -6131,7 +6129,6 @@ caseStudy:
       - bulk-operations-010
       - bulk-operations-011
       - multiple-data-sources-004
-      - multiple-data-sources-005
   - index: 14
     situation: Nhóm dùng nested business call từ hai service khác nhau; một ngoại lệ đã đánh dấu transaction rollback-only
       nhưng controller vẫn cố commit và trả lỗi ngoài dự kiến.
@@ -6194,7 +6191,6 @@ caseStudy:
       - transactions-005
       - transactions-007
       - transactions-003
-      - bulk-operations-003
       - troubleshooting-008
       - troubleshooting-011
       - troubleshooting-012
@@ -6615,6 +6611,7 @@ caseStudy:
       anchorList:
       - projections-and-dtos-010
       - locking-and-concurrency-003
+      - locking-and-concurrency-002
   - index: 7
     situation: Nhóm thử retry OptimisticLockException ngay trên entity đã stale; mọi lần thử tiếp tục thất bại vì
       state và version ban đầu không được thay đổi.
@@ -6676,6 +6673,7 @@ caseStudy:
       - locking-and-concurrency-009
       - bulk-operations-011
       - comprehensive-practice-006
+      - locking-and-concurrency-002
   - index: 8
     situation: Ứng dụng đặt @Lock(PESSIMISTIC_WRITE) trên repository method cấp mã khuyến mãi; nhiều request cùng
       tới khiến thời gian đợi lock tăng cao và client timeout.
@@ -7138,7 +7136,6 @@ caseStudy:
       - entity-lifecycle-002
       - scrolling-and-streams-010
       - custom-repositories-005
-      - custom-repositories-009
       - transactions-011
       - transactions-004
       - events-007
@@ -7213,6 +7210,7 @@ caseStudy:
       - events-009
       - multiple-data-sources-005
       - multiple-data-sources-006
+      - events-008
   - index: 17
     situation: Một dịch vụ gọi repository từ handler WebFlux trên event-loop; thao tác JPA blocking làm chậm các
       request khác dù handler khai báo trả Mono.
@@ -7494,6 +7492,7 @@ caseStudy:
       - auditing-004
       - auditing-007
       - events-005
+      - auditing-003
   - index: 3
     situation: Một microservice đặt audit fields vào @MappedSuperclass; một entity con không được đăng ký auditing
       listener như dự kiến nên createdDate không được điền khi lưu.
@@ -8895,7 +8894,6 @@ caseStudy:
       \ dữ liệu giá tham khảo, còn lúc checkout tạo đơn luôn đọc trực tiếp từ DB không qua cache.\n"
     readmeRelated:
       anchorList:
-      - entity-lifecycle-002
       - caching-002
       - caching-003
       - caching-005

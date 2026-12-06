@@ -1,4 +1,4 @@
-# Lookup Precedence Among @Query, Named Queries, and Derived Queries
+# Resolution precedence among @Query, named queries, and derived queries
 
 Spring Data JPA offers three common ways to define a query for a Repository method: deriving a query from the method name (derived query), declaring a query with `@Query`, or using a predefined named query. They differ not only in syntax, but also in precedence when Spring Data resolves how to execute a method.
 

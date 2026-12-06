@@ -1,4 +1,4 @@
-# The Window, ScrollPosition, and Scrolling Query Model
+# Window, ScrollPosition, and scroll-enabled queries
 
 Spring Data provides the Scroll API to read a large result set in small portions. Instead of loading all data into memory or asking the database to skip an ever-growing offset, the application fetches a Window<T>, processes the elements in that window, and then uses ScrollPosition to request the next window.
 

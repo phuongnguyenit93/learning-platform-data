@@ -1,4 +1,4 @@
-# Distinguishing HTTP and JMX Communication
+# HTTP exposure vs. JMX exposure
 
 ## 1. An Operational Capability Can Be Accessed Through Multiple Channels
 

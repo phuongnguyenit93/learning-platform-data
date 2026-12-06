@@ -1,4 +1,4 @@
-# End-to-End Example: Report Processing and Periodic Data Updates
+# Running Example: Report Generation and Periodic Data Sync
 
 ## 1. Problem Statement and Goals
 

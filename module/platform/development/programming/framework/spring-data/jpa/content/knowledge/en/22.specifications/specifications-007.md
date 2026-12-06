@@ -1,4 +1,4 @@
-# Building Optional Filters Without Generating Redundant Conditions
+# Building optional filters without redundant predicates
 
 A search screen often has many criteria: keyword, status, category, price range, creation date, active flag, or email. Users may enter only a few criteria in any given search. Always including every condition in the query tends to produce OR expressions checking null parameters, unnecessary predicates, and queries that are difficult to optimize.
 

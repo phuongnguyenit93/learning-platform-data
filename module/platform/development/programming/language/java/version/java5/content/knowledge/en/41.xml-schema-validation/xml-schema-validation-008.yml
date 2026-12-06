@@ -1,3 +1,3 @@
-menuLevel1: Kiểm tra XML Schema
-menuLevel2: Schema có thể dùng chung và giới hạn chia sẻ Validator
-status: ''
+menuLevel1: XML Schema Validation
+menuLevel2: Thread-Safe Schema Sharing vs. Non-Thread-Safe Validator
+status: TRANSLATE

@@ -1,4 +1,4 @@
-# Collection, List, Set, and Result Ordering Contracts
+# Collection, List, Set, and ordering guarantees
 
 Spring Data JPA allows repositories to return multiple collection types such as Collection, List, and Set. These types have distinct Java contracts: Collection is a general abstraction, List preserves element positions and allows duplicates, while Set disallows duplicates according to equals() rules without guaranteeing iteration order. Those contracts must be distinguished from the order in which a database returns rows.
 

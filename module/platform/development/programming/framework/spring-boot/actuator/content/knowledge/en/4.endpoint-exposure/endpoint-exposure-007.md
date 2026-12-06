@@ -1,4 +1,4 @@
-# Configuring the Discovery Page and Limiting Endpoint Discovery Scope
+# Configuring and restricting the Actuator discovery page
 
 When operating an application, callers need to know where management endpoints are exposed. Actuator's **discovery page** provides those links at a root address. With the default path configuration, a `GET /actuator` request returns JSON containing a `_links` field.
 

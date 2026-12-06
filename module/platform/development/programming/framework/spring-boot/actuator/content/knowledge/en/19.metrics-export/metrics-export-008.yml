@@ -1,3 +1,3 @@
-menuLevel1: Xuất metrics
-menuLevel2: Kiểm soát lỗi kết nối, mất dữ liệu và chi phí khi hệ thống giám sát gián đoạn
+menuLevel1: Metrics Exporters
+menuLevel2: Managing network failures, backpressure, and drop behavior
 status: TRANSLATE

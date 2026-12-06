@@ -1,4 +1,4 @@
-# Building Results with Health.Builder and Diagnostically Meaningful Details
+# Building diagnostic responses with Health.Builder
 
 A `DOWN` result reports that a health condition failed, yet does not help the operator know what to inspect. Conversely, a response containing hundreds of fields is not necessarily useful if it lacks information about the check, threshold, and reason.
 

@@ -1,4 +1,4 @@
-# Using EndpointRequest to Match Endpoints in Servlet Applications
+# Using EndpointRequest matchers in Servlet applications
 
 ## 1. The Problem: Protecting Actuator Functionality or a URL String?
 

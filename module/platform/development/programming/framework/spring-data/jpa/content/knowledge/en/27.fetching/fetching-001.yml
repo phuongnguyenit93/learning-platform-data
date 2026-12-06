@@ -1,3 +1,3 @@
-menuLevel1: Tải dữ liệu
-menuLevel2: FetchType, proxy và thời điểm truy cập quan hệ
+menuLevel1: Fetching and N+1 Prevention
+menuLevel2: FetchType, proxies, and when associations are loaded
 status: TRANSLATE

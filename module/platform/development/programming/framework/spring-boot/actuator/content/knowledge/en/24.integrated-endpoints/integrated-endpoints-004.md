@@ -1,4 +1,4 @@
-# Inspecting Migration History with the `flyway` Endpoint
+# Inspecting schema migration history via flyway
 
 ## 1. What Question Does This Endpoint Help Answer?
 

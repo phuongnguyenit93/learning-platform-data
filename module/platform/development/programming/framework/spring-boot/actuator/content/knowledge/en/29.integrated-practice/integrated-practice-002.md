@@ -1,4 +1,4 @@
-# Build a health indicator for an external dependency and the right readiness group
+# Writing an external dependency HealthIndicator and readiness group
 
 A running application is not necessarily ready to accept work. The Java process may be alive and the HTTP port responding, yet the connection to a mandatory service is broken. Conversely, a failing recommendation service does not necessarily require taking the entire application out of service.
 

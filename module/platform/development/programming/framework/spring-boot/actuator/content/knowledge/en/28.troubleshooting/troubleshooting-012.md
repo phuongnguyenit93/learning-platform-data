@@ -1,4 +1,4 @@
-# Handling MBean Name Collisions, Wrong Management Ports, and Environment Config Conflicts
+# Fixing duplicate MBean names, wrong management ports, and profile conflicts
 
 ## 1. Understand Three Layers Before Fixing the Incident
 

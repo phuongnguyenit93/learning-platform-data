@@ -1,4 +1,4 @@
-# Distinguishing Fallback Value Recovery from Error-Only Observation in Spring Framework
+# Fallback Recovery vs. Side-Effect Error Observation
 
 ## Goal
 

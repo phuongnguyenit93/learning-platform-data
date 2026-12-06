@@ -1,4 +1,4 @@
-# Correlating Diagnostic Endpoints with Logs, Profiles, and Environment Configuration
+# Cross-checking diagnostic endpoints against logs, profiles, and env
 
 ## 1. Why combine multiple sources of evidence?
 

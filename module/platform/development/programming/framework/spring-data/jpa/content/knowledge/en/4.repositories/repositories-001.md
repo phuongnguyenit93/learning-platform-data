@@ -1,4 +1,4 @@
-# Repository, CrudRepository, and Data Access Contracts
+# Repository, CrudRepository, and data-access contracts
 
 ## Objectives
 

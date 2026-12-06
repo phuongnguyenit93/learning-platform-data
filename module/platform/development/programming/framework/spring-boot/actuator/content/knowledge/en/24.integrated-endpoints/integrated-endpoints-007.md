@@ -1,4 +1,4 @@
-# Looking Up or Deleting Sessions via the `sessions` Endpoint with Suitable Spring Session
+# Querying and invalidating sessions via Spring Session's sessions endpoint
 
 ## 1. Understanding Sessions and the Endpoint's Management Scope
 

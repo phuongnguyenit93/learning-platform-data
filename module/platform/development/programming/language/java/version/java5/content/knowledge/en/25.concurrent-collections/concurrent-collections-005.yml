@@ -1,3 +1,3 @@
-menuLevel1: Collection đồng thời
-menuLevel2: Quy tắc null của ConcurrentHashMap
-status: ''
+menuLevel1: Concurrent Collections
+menuLevel2: Null Key and Value Restrictions in ConcurrentHashMap
+status: TRANSLATE

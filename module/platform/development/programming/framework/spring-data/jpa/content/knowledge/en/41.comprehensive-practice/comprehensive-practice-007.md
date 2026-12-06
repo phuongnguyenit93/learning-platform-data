@@ -1,4 +1,4 @@
-# Large-Scale Data Import with Chunking, Flushing, and Error Recovery
+# Bulk data ingestion with chunking, flushing, and error recovery
 
 When importing tens of thousands or millions of records with Spring Data JPA, processing each Entity inside a single huge transaction places heavy pressure on the heap, persistence context, database connections, locks, and transaction logs. A common approach is to split the input into controlled chunks, write via JDBC batching, flush and clear the persistence context periodically, and explicitly define which chunks commit independently.
 

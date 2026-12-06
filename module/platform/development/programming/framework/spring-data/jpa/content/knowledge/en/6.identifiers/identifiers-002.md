@@ -1,4 +1,4 @@
-# ListCrudRepository, PagingAndSortingRepository, and JpaRepository
+# Declaring @Id and identifier immutability requirements
 
 ## 1. Objectives
 

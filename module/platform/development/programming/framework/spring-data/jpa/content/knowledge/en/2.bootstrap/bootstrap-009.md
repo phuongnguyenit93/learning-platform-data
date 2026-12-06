@@ -1,4 +1,4 @@
-# Testing Connectivity, Creating a Test Schema, and Common Startup Errors
+# Verifying connections, test schema creation, and common startup errors
 
 ## 1. Goal of the Initialization Step
 

@@ -1,4 +1,4 @@
-# Fetching Multiple Collections, Cartesian Products, and MultipleBagFetchException
+# Fetching multiple collections, Cartesian products, and MultipleBagFetchException
 
 When an entity has multiple collections, loading all of them in a single `JOIN FETCH` query can produce an unexpectedly huge amount of data. With Hibernate, if multiple collections mapped as bags are fetched together in the same query, the application may also encounter `MultipleBagFetchException`.
 

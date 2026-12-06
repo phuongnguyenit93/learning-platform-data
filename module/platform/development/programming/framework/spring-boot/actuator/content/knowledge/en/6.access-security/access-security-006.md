@@ -1,4 +1,4 @@
-# Designing Least-Privilege Access for Operators and Monitoring Systems
+# Designing least-privilege roles for operators and scrapers
 
 ## 1. Starting from the Job to Be Done
 

@@ -1,4 +1,4 @@
-# Default Methods and Wrappers for Nullable Properties
+# Default methods and wrappers for nullable projected properties
 
 ## Objectives
 

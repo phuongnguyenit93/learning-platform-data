@@ -1,4 +1,4 @@
-# The Role of Parameter Name Metadata When Compiling with -parameters
+# Role of the -parameters compiler flag for endpoint operations
 
 In a custom Actuator endpoint, parameter names can become the input names that operations tools must send. With the method `inspect(String cacheName, int limit)`, Actuator needs to know which input is `cacheName` and which input is `limit`, before converting and passing values into the right positions.
 

@@ -1,4 +1,4 @@
-# Testing Auditing, Callbacks, and After-Commit Events in Spring Data JPA
+# Testing auditing, callbacks, and post-commit events
 
 A Spring Data JPA application often needs to verify three related but distinct behaviors:
 

@@ -1,4 +1,4 @@
-# Future Allows Waiting for Results or Receiving Errors When Work Finishes
+# Using Future to Await Outcomes or Inspect Failures
 
 ## 1. Why Is Future Needed?
 

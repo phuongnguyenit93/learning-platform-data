@@ -1,4 +1,4 @@
-# Relationship Between Micrometer Tracing, Observation, and Tracer Libraries
+# Relationship among Micrometer Tracing, Observation, and tracers
 
 ## 1. Starting from an Operation to Observe
 

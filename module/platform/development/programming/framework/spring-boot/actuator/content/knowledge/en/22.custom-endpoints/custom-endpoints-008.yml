@@ -1,3 +1,3 @@
-menuLevel1: Endpoint tùy chỉnh
-menuLevel2: Vai trò của thông tin tên tham số khi biên dịch với -parameters
+menuLevel1: Custom Actuator Endpoints
+menuLevel2: Role of the -parameters compiler flag for endpoint operations
 status: TRANSLATE

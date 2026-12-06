@@ -1,4 +1,4 @@
-# Separating Executors for Workload Groups with Different Characteristics in Spring Framework
+# Isolating Executors for Workloads with Different Profiles
 
 ## Objectives
 

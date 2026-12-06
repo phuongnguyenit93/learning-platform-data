@@ -1,4 +1,4 @@
-# Open Interface Projections with Expressions and Optimization Trade-offs
+# Open interface projections with SpEL expressions and optimization trade-offs
 
 Spring Data JPA allows repositories to return interface projections so applications read only the required attributes of an entity. With an interface projection, Spring creates a proxy implementing the interface and provides values for the getters from the query data.
 

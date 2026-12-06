@@ -1,4 +1,4 @@
-# EntityListener, Bean Validation, and Callback Processing Limits
+# EntityListener, Bean Validation, and callback processing limits
 
 ## 1. Lifecycle callbacks in JPA
 

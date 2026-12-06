@@ -1,4 +1,4 @@
-# Avoiding Waiting for Child Tasks on an Exhausted Thread Pool
+# Avoiding Thread-Pool Deadlocks from Waiting on Child Tasks
 
 ## 1. The Problem: Parent Holds a Worker Waiting for a Child That Needs That Same Worker
 

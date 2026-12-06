@@ -1,4 +1,4 @@
-# Testing Correctness and Database Portability of Native SQL in Spring Data JPA
+# Testing correctness and database portability
 
 Native SQL lets you take advantage of a database management system's syntax and features, but it also couples the application more directly to the database. A query that passes on H2 is not guaranteed to work on PostgreSQL, MySQL, or MariaDB. Even when returning the same data, databases can differ in data types, collation, `NULL` handling, pagination, date/time functions, and constraints.
 

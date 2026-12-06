@@ -1,4 +1,4 @@
-# Timed `get()`: Retrieving Task Results in Spring Framework
+# Bounded Waiting with Timed get()
 
 ## Objectives
 

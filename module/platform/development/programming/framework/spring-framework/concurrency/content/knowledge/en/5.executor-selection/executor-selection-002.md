@@ -1,4 +1,4 @@
-# SimpleAsyncTaskExecutor: One Thread per Task, No Thread Reuse
+# SimpleAsyncTaskExecutor Spawning Per-Task Threads Without Reuse
 
 **SimpleAsyncTaskExecutor** is an implementation of **TaskExecutor** in Spring Framework. When it receives a task, it launches that task on **a new thread**. It **does not maintain a pool of workers to reuse threads** for subsequent tasks. This is the defining characteristic when choosing an executor: submitting tasks is very simple, but thread-creation overhead and concurrency levels can become large if there are many calls.
 

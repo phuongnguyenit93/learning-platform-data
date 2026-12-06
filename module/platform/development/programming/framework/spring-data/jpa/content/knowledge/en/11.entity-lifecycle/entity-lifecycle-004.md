@@ -1,4 +1,4 @@
-# Dirty Checking and When Changes Are Detected in Spring Data JPA
+# Dirty checking and when changes are detected
 
 Dirty checking is the mechanism by which a JPA provider tracks managed entities and automatically synchronizes their changes to the database. When an application modifies a property of a managed entity inside a transaction, it normally does not need to call `repository.save()` again to persist the change. The provider detects that the state differs from the managed state and generates a SQL UPDATE on flush.
 

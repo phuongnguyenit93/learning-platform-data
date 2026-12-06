@@ -1,4 +1,4 @@
-# Defining the Minimum Endpoint Set per Environment and Operational Role
+# Defining minimal exposed endpoints per environment and operator role
 
 ## 1. Starting from the Operational Decisions to Be Made
 

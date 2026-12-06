@@ -1,4 +1,4 @@
-# Do Not Assume Two Tasks on Two Threads Can Roll Back Together
+# Tasks on Separate Threads Cannot Roll Back Together
 
 In Spring Framework, `@Transactional` manages transaction boundaries, whereas `@Async` and `TaskExecutor` move work onto another thread. Combining these two mechanisms **does not automatically create a single transaction spanning multiple threads**.
 

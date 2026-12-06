@@ -1,4 +1,4 @@
-# Enabling or Disabling Individual Indicators and Default Indicators
+# Enabling or disabling individual and default health indicators
 
 ## 1. What are we enabling or disabling?
 

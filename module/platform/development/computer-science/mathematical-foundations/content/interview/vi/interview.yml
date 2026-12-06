@@ -1,0 +1,2633 @@
+interviewQuestion:
+- groupID: 1
+  groupName: Logic mệnh đề, vị từ và đặc tả hình thức
+  questions:
+  - index: 0
+    question: Bạn sẽ giải thích vì sao tư duy toán học cần thiết khi mô hình hóa và kiểm chứng chương trình máy
+      tính như thế nào?
+    knowledge: Vai trò của ký hiệu hình thức trong việc loại bỏ tính mơ hồ của ngôn ngữ tự nhiên, phương pháp trừu
+      tượng hóa bài toán thành mô hình toán học và chứng minh tính đúng đắn trên mọi đầu vào thay vì chỉ kiểm thử
+      vài trường hợp rời rạc.
+    answer: '**Trả lời trực diện:**
+
+      Tư duy toán học là công cụ biến đặc tả bằng ngôn ngữ tự nhiên vốn mơ hồ thành **mô hình ký hiệu đơn nghĩa**,
+      cho phép ta **chứng minh tính đúng đắn trên toàn bộ miền đầu vào (kể cả vô hạn)** thay vì chỉ dựa vào vài
+      ca kiểm thử rời rạc.
+
+
+      **Ba vai trò cốt lõi trong kỹ nghệ phần mềm:**
+
+      - **Loại bỏ mơ hồ của đặc tả:** Ngôn ngữ tự nhiên hay nhập nhằng tại biên (như "từ 10 trở lên", "hoặc", phủ
+      định lồng nhau); ký hiệu toán học ép ta xác định chính xác từng điều kiện.
+
+      - **Trừu tượng hóa bài toán:** Biến quy trình phức tạp thành tập hợp, quan hệ, đồ thị hoặc máy trạng thái
+      để áp dụng ngay các định lý đã chứng minh sẵn.
+
+      - **Kiểm chứng tổng quát thay cho thử-sai:** Như Dijkstra từng nói, *"Kiểm thử chỉ chứng minh được sự hiện
+      diện của lỗi, không chứng minh được sự vắng mặt của lỗi"* — chỉ bất biến, quy nạp và suy luận logic mới bảo
+      đảm cho mọi input hợp lệ.
+
+
+      **Ví dụ minh họa:**
+
+      Đặc tả *"Người dùng có điểm dưới 50 không được cấp chứng chỉ trừ khi có miễn trừ"* dễ bị hiểu sai ưu tiên
+      ngoặc; viết bằng vị từ:
+
+      `eligible(u) <-> (score(u) >= 50) || hasWaiver(u)` giúp lập trình và sinh test không thể hiểu nhầm.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Tư duy toán học không thay thế hoàn toàn unit test mà **bổ trợ chặt chẽ cho kiểm thử**: mô hình toán học
+      chỉ đúng khi **tiền đề giả định của mô hình khớp với thế giới thật** (ví dụ tính toán số nguyên lý tưởng vẫn
+      cần kiểm chứng thêm tràn số `int32` và giới hạn bộ nhớ thực tế).
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-007
+      - mathematical-language-008
+      - mathematical-language-009
+      - propositional-logic-001
+      - propositional-logic-012
+      - predicate-logic-007
+      - predicate-logic-009
+      - proof-methods-001
+      - proof-methods-012
+      - models-and-practice-001
+      - models-and-practice-003
+      - models-and-practice-013
+  - index: 1
+    question: Bạn phân biệt mệnh đề, biểu thức logic và vị từ có biến tự do bằng những ví dụ nào?
+    knowledge: Định nghĩa mệnh đề (proposition — phát biểu có chân trị đúng hoặc sai xác định), biểu thức logic
+      hợp thành từ phép toán nối và vị từ (predicate — hàm chân trị phụ thuộc biến tự do, chỉ trở thành mệnh đề
+      khi gán giá trị cụ thể hoặc gắn lượng từ).
+    answer: '**Trả lời trực diện:**
+
+      **Mệnh đề (Proposition)** là phát biểu có giá trị đúng hoặc sai xác định ngay lập tức, **biểu thức logic**
+      là công thức ghép nhiều mệnh đề bằng các phép toán nối (`AND`, `OR`, `NOT`, `->`), còn **vị từ (Predicate)**
+      là một hàm trả về chân trị có chứa biến tự do — chưa có tính đúng/sai cố định cho tới khi ta thay giá trị
+      cụ thể hoặc gắn lượng từ (`forall`, `exists`).
+
+
+      **Bảng phân biệt ba khái niệm:**
+
+
+      | Khái niệm | Có biến tự do không? | Có chân trị cố định ngay không? | Ví dụ cụ thể |
+
+      |---|---|---|---|
+
+      | Mệnh đề (Proposition) | Không | **Có** (Đúng hoặc Sai) | `"7 là số nguyên tố"` (Đúng), `"2 > 5"` (Sai) |
+
+      | Biểu thức logic mệnh đề | Không | **Có** (tính từ chân trị các mệnh đề con) | `(2 > 5) || (7 % 2 == 1)`
+      (Đúng) |
+
+      | Vị từ (Predicate) | **Có** (ít nhất 1 biến) | **Chưa** — phụ thuộc giá trị biến | `P(x): "x > 10 && x %
+      2 == 0"` |
+
+
+      **Ví dụ minh họa:**
+
+      ```text
+
+      P(x): "x chia hết cho 2"      -> Vị từ (chưa biết đúng hay sai vì x tự do)
+
+      P(8): "8 chia hết cho 2"      -> Mệnh đề (Đúng)
+
+      forall x in Z, P(x)           -> Mệnh đề đóng lượng từ (Sai, phản ví dụ x = 3)
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Trong code, mỗi điều kiện `if (user.age() >= 18)` thực chất là một **vị từ** `P(user)`; tại thời điểm chạy
+      với một đối tượng `user` cụ thể thì nó mới lượng giá thành mệnh đề `true` hoặc `false`.
+
+      - Câu cảm thán, câu hỏi hoặc mệnh lệnh (`"Hãy đóng kết nối!"`, `"x + 1"`) **không phải mệnh đề** vì không
+      mang chân trị Đúng/Sai.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-001
+      - mathematical-language-009
+      - propositional-logic-001
+      - propositional-logic-002
+      - predicate-logic-001
+      - predicate-logic-002
+      - predicate-logic-003
+      - models-and-practice-003
+  - index: 2
+    question: Bạn sẽ lập bảng chân trị để kiểm tra tính tương đương của hai biểu thức logic ra sao?
+    knowledge: Cách liệt kê toàn bộ `2^n` tổ hợp chân trị của n biến mệnh đề, tính giá trị từng biểu thức theo thứ
+      tự ưu tiên phép toán và khái niệm tương đương logic (hai biểu thức có cột kết quả giống hệt nhau ở mọi dòng).
+    answer: '**Trả lời trực diện:**
+
+      Để kiểm tra hai biểu thức logic $E_1$ và $E_2$ gồm $n$ biến mệnh đề có tương đương logic ($E_1 \equiv E_2$)
+      hay không, ta liệt kê đủ **$2^n$ dòng tổ hợp chân trị**, tính giá trị của từng biểu thức theo đúng thứ tự
+      ưu tiên phép toán (`NOT` $\to$ `AND` $\to$ `OR` $\to$ `->` $\to$ `<->`), và đối chiếu xem hai cột kết quả
+      có **giống hệt nhau ở cả $2^n$ dòng** hay không.
+
+
+      **Quy trình 3 bước lập bảng chân trị chuẩn:**
+
+      - **Bước 1 — Dựng $2^n$ hàng đầu vào:** Sắp xếp theo thứ tự nhị phân giảm/tăng đều (như `TT, TF, FT, FF`)
+      để không bao giờ bỏ sót hoặc trùng lặp tổ hợp.
+
+      - **Bước 2 — Tính từng biểu thức con trung gian:** Tách cột cho `!P`, `P && Q`, tránh tính nhẩm gộp dễ nhầm
+      dấu.
+
+      - **Bước 3 — Kết luận tương đương:** Hai biểu thức tương đương logic khi và chỉ khi cột kết quả của $E_1 \leftrightarrow
+      E_2$ toàn bộ đều là `T` (hằng đúng — tautology). Chỉ cần **1 dòng khác nhau** là kết luận không tương đương.
+
+
+      **Ví dụ minh họa (Kiểm chứng `P -> Q` $\equiv$ `!P || Q` với $n = 2$):**
+
+
+      | `P` | `Q` | `!P` | `P -> Q` | `!P \|\| Q` |
+
+      |---|---|---|---|---|
+
+      | `T` | `T` | `F` | `T` | `T` |
+
+      | `T` | `F` | `F` | `F` | `F` |
+
+      | `F` | `T` | `T` | `T` | `T` |
+
+      | `F` | `F` | `T` | `T` | `T` |
+
+
+      Hai cột cuối giống nhau 4/4 dòng $\implies$ tương đương logic!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Bảng chân trị luôn cho kết quả chính xác tuyệt đối nhưng có độ phức tạp $O(2^n)$: với $n \le 4$ (16 dòng)
+      rất gọn để kiểm tra điều kiện `if` hoặc viết bảng test; khi $n$ lớn hơn, nên chuyển sang biến đổi đại số Boole
+      hoặc bộ giải SAT.
+
+      '
+    readmeRelated:
+      anchorList:
+      - propositional-logic-005
+      - propositional-logic-004
+      - propositional-logic-002
+      - boolean-algebra-003
+      - boolean-algebra-004
+  - index: 3
+    question: Khi một điều kiện trong chương trình chứa nhiều phép toán logic, bạn sẽ đơn giản hóa điều kiện đó
+      như thế nào?
+    knowledge: Các luật đại số Boole (luật De Morgan, phân phối, kết hợp, hấp thụ, phần bù, phần tử đơn vị và phủ
+      định kép) dùng để biến đổi tương đương nhằm rút gọn biểu thức điều kiện phức tạp mà không làm đổi ngữ nghĩa
+      chân trị.
+    answer: '**Trả lời trực diện:**
+
+      Ta áp dụng tuần tự các **luật tương đương của đại số Boole** — đặc biệt là **luật De Morgan, phủ định kép,
+      phần bù và luật hấp thụ (absorption)** — để loại bỏ nhánh thừa và điều kiện phủ định rối mắt mà vẫn bảo toàn
+      100% bảng chân trị.
+
+
+      **Các luật rút gọn hay dùng nhất trong code thực tế:**
+
+      - **De Morgan & Phủ định kép:** `!(A && B) == !A || !B`, `!(A || B) == !A && !B`, `!!A == A`.
+
+      - **Luật phần bù & đơn vị:** `A || !A == true`, `A && !A == false`, `A && true == A`.
+
+      - **Luật hấp thụ (rất hay gặp ở code cũ):** `A || (A && B) == A` và `A && (A || B) == A`.
+
+      - **Loại bỏ dư thừa kết hợp điều kiện đối lập:** `A || (!A && B) == A || B` (vì nếu `A` sai thì `!A` mặc nhiên
+      đúng!).
+
+
+      **Ví dụ minh họa (Rút gọn điều kiện phân quyền):**
+
+      ```text
+
+      Biểu thức gốc:  !( !isAdmin && !(isOwner && isActive) )
+
+      Bước 1 (De Morgan): !(!isAdmin) || !(!(isOwner && isActive))
+
+      Bước 2 (Phủ định kép): isAdmin || (isOwner && isActive)
+
+      ```
+
+      Hoặc với: `if (isVip || (!isVip && total >= 500))` rút gọn ngay còn `if (isVip || total >= 500)`.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy ngôn ngữ lập trình (Short-circuit & Side effect):** Về mặt toán học Boole, `A && B` luôn tương đương
+      `B && A` (giao hoán), nhưng trong mã mệnh lệnh **KHÔNG được tự ý đổi chỗ** `obj != null && obj.isValid()`
+      thành `obj.isValid() && obj != null` vì sẽ mất bảo vệ short-circuit và gây `NullPointerException`!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - propositional-logic-007
+      - propositional-logic-012
+      - propositional-logic-002
+      - boolean-algebra-002
+      - boolean-algebra-003
+      - boolean-algebra-010
+  - index: 4
+    question: Bạn sẽ phân biệt mệnh đề kéo theo với quan hệ nhân quả và phép kéo theo đảo bằng cách nào?
+    knowledge: Bảng chân trị của phép kéo theo `P -> Q` (chỉ sai khi P đúng và Q sai, khác với quan hệ nhân quả
+      vật lý), phân biệt với mệnh đề đảo `Q -> P` và nguyên tắc không được đồng nhất chân trị của hai dạng này.
+    answer: '**Trả lời trực diện:**
+
+      Trong logic toán, phép kéo theo `P -> Q` là một **hàm chân trị thuần túy** (chỉ sai duy nhất khi `P` đúng
+      và `Q` sai, còn khi `P` sai thì `P -> Q` luôn đúng bất chấp nội dung — *vacuous truth*), hoàn toàn không đòi
+      hỏi quan hệ nhân–quả vật lý và **không tương đương với mệnh đề đảo `Q -> P`**.
+
+
+      **Bảng so sánh `P -> Q` và mệnh đề đảo `Q -> P`:**
+
+
+      | `P` | `Q` | `P -> Q` (Kéo theo thuận) | `Q -> P` (Mệnh đề đảo) | Nhận xét |
+
+      |---|---|---|---|---|
+
+      | `T` | `T` | `T` | `T` | Trùng |
+
+      | `T` | `F` | **`F`** | **`T`** | Lệch nhau! |
+
+      | `F` | `T` | **`T`** | **`F`** | Lệch nhau! |
+
+      | `F` | `F` | `T` | `T` | Trùng |
+
+
+      **Ví dụ minh họa:**
+
+      Xét quy tắc: *"Nếu đơn hàng bị hủy (`P`), thì hoàn tiền cho khách (`Q`)"* (`P -> Q`).
+
+      - Nếu đơn hàng **không bị hủy** (`P = false`), mà công ty vẫn hoàn tiền vì lỗi sản phẩm (`Q = true`), quy
+      tắc `P -> Q` vẫn không bị vi phạm (đúng một cách rỗng).
+
+      - Ngược lại, mệnh đề đảo `Q -> P` (*"Nếu hoàn tiền thì đơn đã hủy"*) là **sai** trong tình huống trên — đồng
+      nhất `P -> Q` với `Q -> P` chính là ngụy biện *khẳng định hậu tố (affirming the consequent)*.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Trong **Hoare Logic / Design by Contract**, nếu tiền điều kiện `P` sai (ví dụ truyền mảng rỗng vào hàm yêu
+      cầu mảng không rỗng), mệnh đề `{P} C {Q}` được coi là thỏa mãn một cách rỗng (*vacuously true*) — tức thủ
+      tục không có nghĩa vụ phải đảm bảo `Q` khi caller vi phạm `P`.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-008
+      - mathematical-language-009
+      - propositional-logic-003
+      - propositional-logic-008
+      - proof-methods-013
+      - proof-methods-003
+      - models-and-practice-003
+      - models-and-practice-013
+  - index: 5
+    question: Bạn sẽ dùng phản đảo để kiểm tra một suy luận có hợp lệ hay không như thế nào?
+    knowledge: Định nghĩa mệnh đề phản đảo `not Q -> not P` tương đương logic hoàn toàn với `P -> Q`, và cách chuyển
+      hướng suy luận từ giả sử kết luận sai để dẫn về tiền đề sai nhằm kiểm tra tính hợp lệ.
+    answer: '**Trả lời trực diện:**
+
+      Vì mệnh đề phản đảo (contrapositive) **`!Q -> !P` tương đương logic 100% với `P -> Q`** trên mọi dòng bảng
+      chân trị, ta có thể đổi bài toán kiểm tra suy luận `P -> Q` sang kiểm tra chiều ngược **`!Q -> !P`**: giả
+      sử kết luận `Q` sai và chứng minh tiền đề `P` bắt buộc phải sai.
+
+
+      **So sánh 4 biến thể của `P -> Q`:**
+
+
+      | Tên gọi | Biểu thức | Tương đương với `P -> Q`? |
+
+      |---|---|---|
+
+      | Mệnh đề gốc | `P -> Q` | Gốc |
+
+      | **Phản đảo (Contrapositive)** | **`!Q -> !P`** | **Có (100% tương đương)** |
+
+      | Đảo (Converse) | `Q -> P` | Không |
+
+      | Nghịch (Inverse) | `!P -> !Q` | Không (tương đương với Đảo) |
+
+
+      **Ví dụ minh họa:**
+
+      Cần kiểm tra khẳng định: *"Nếu `n^2` là số chẵn (`P`) thì `n` là số chẵn (`Q`)."*
+
+      - Suy luận xuôi từ `n^2 = 2k` lấy căn bậc hai rất gượng; dùng **phản đảo `!Q -> !P`**: giả sử `n` lẻ (`n =
+      2m + 1`), suy ra `n^2 = 4m^2 + 4m + 1 = 2(2m^2 + 2m) + 1` là số lẻ (`!P`). Suy luận hoàn toàn hợp lệ!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Trong đặc tả bảo mật/phần mềm: câu *"Mọi request hợp lệ đều phải có chữ ký số"* (`valid -> signed`) tương
+      đương với quy tắc gác đầu hàm bằng phản đảo: *"Nếu không có chữ ký số (`!signed`) thì chắc chắn không hợp
+      lệ (`!valid`) — từ chối ngay!"*.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - mathematical-language-008
+      - propositional-logic-008
+      - propositional-logic-003
+      - proof-methods-003
+      - models-and-practice-013
+  - index: 6
+    question: Bạn giải thích sự khác nhau giữa lượng từ với mọi và tồn tại trong một đặc tả phần mềm ra sao?
+    knowledge: Ngữ nghĩa của lượng từ phổ quát `forall x` (khẳng định tính chất đúng với toàn bộ miền xác định,
+      chỉ cần một phản ví dụ để bác bỏ) và lượng từ tồn tại `exists x` (chỉ cần ít nhất một phần tử thỏa mãn) trong
+      đặc tả hành vi hệ thống.
+    answer: '**Trả lời trực diện:**
+
+      Lượng từ phổ quát **với mọi (`∀x, P(x)`)** khẳng định tính chất đúng với **100% phần tử trong miền** (chỉ
+      cần **1 phản ví dụ** để bác bỏ), còn lượng từ tồn tại **(`∃x, P(x)`)** chỉ đòi hỏi có **ít nhất 1 phần tử**
+      thỏa mãn (chỉ sai khi **mọi** phần tử đều không thỏa).
+
+
+      **Bảng đối chiếu trong đặc tả & kiểm thử phần mềm:**
+
+
+      | Lượng từ | Ký hiệu | Cách kiểm chứng ĐÚNG | Cách chứng minh SAI | Ánh xạ trong code |
+
+      |---|---|---|---|---|
+
+      | Với mọi (Universal) | `∀x ∈ D, P(x)` | Chứng minh đúng cho `x` bất kỳ trong `D` (hoặc quy nạp) | Chỉ cần
+      tìm **1 phần tử** làm `P(x)` sai | `stream.allMatch(...)` |
+
+      | Tồn tại (Existential) | `∃x ∈ D, P(x)` | Chỉ cần đưa ra **1 ví dụ cụ thể** làm `P(x)` đúng | Chứng minh
+      không phần tử nào trong `D` thỏa mãn | `stream.anyMatch(...)` |
+
+
+      **Ví dụ minh họa (Đặc tả hệ thống xác thực):**
+
+      - `∀u ∈ Users, u.passwordHash != null` (Bất biến an toàn: mọi user đều phải lưu hash mật khẩu).
+
+      - `∃u ∈ Users, u.role == ADMIN` (Yêu cầu khởi tạo: hệ thống phải có ít nhất một quản trị viên).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy miền rỗng (Vacuous truth với tập rỗng `∅`):** Trong logic toán (và cả `List.of().stream().allMatch(...)`
+      trong Java!), `∀x ∈ ∅, P(x)` luôn trả về **`true`**, còn `∃x ∈ ∅, P(x)` luôn trả về **`false`**! Khi đặc tả
+      *"Mọi sản phẩm trong đơn đều còn hàng"*, luôn kiểm tra kèm `order.items` không được rỗng nếu nghiệp vụ cấm
+      đơn hàng rỗng.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-009
+      - predicate-logic-003
+      - predicate-logic-010
+      - predicate-logic-011
+      - proof-methods-010
+      - proof-methods-012
+      - proof-methods-007
+      - models-and-practice-003
+      - models-and-practice-013
+  - index: 7
+    question: Bạn sẽ phủ định chính xác một phát biểu có nhiều lượng từ lồng nhau bằng cách nào?
+    knowledge: Quy tắc De Morgan tổng quát cho lượng từ (đổi `forall` thành `exists` và ngược lại khi đưa dấu phủ
+      định qua từng lớp lượng từ từ ngoài vào trong) và tầm quan trọng của thứ tự lượng từ đối với ý nghĩa biểu
+      thức.
+    answer: '**Trả lời trực diện:**
+
+      Để phủ định một phát biểu có nhiều lượng từ lồng nhau, ta đẩy dấu phủ định `!` đi xuyên qua **từng lớp lượng
+      từ từ ngoài vào trong**: mỗi lần bước qua `∀` thì đổi thành `∃`, bước qua `∃` thì đổi thành `∀`, và cuối cùng
+      phủ định chính vị từ cốt lõi ở bên trong — đồng thời giữ nguyên tuyệt đối thứ tự các biến.
+
+
+      **Quy tắc biến đổi & Tác động thứ tự lượng từ:**
+
+      - `!(∀x, P(x))` $\equiv$ `∃x, !P(x)` (Không phải mọi `x` đều thỏa $\iff$ tồn tại ít nhất một `x` làm `P` sai).
+
+      - `!(∃x, P(x))` $\equiv$ `∀x, !P(x)` (Không tồn tại `x` thỏa $\iff$ mọi `x` đều không thỏa).
+
+      - **Lưu ý thứ tự `∀∃` vs `∃∀`:** `∀x ∃y` cho phép chọn `y` **phụ thuộc vào `x`**; còn `∃y ∀x` đòi hỏi **cùng
+      một `y` cố định** phục vụ cho tất cả `x` (mạnh hơn nhiều!).
+
+
+      **Ví dụ minh họa (Phủ định đặc tả truy cập):**
+
+      Phát biểu gốc: *"Mọi dịch vụ (`∀s`) đều có ít nhất một port (`∃p`) đang mở (`open(s, p)`)"* $\to$ `∀s ∃p,
+      open(s, p)`.
+
+      - Đẩy `!` qua `∀s`: `∃s, !(∃p, open(s, p))`
+
+      - Đẩy `!` qua `∃p`: `∃s ∀p, !open(s, p)`
+
+      - Nghĩa tiếng Việt chuẩn: *"Tồn tại ít nhất một dịch vụ mà tất cả mọi port của nó đều đóng."*
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Lỗi rất hay gặp khi phỏng vấn là chỉ phủ định vị từ bên trong mà quên lật lượng từ (ví dụ phủ định *"Mọi
+      test đều xanh"* thành *"Mọi test đều đỏ"* thay vì đúng là *"Có ít nhất một test bị đỏ"*).
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-005
+      - mathematical-language-009
+      - predicate-logic-005
+      - predicate-logic-004
+      - proof-methods-004
+      - proof-methods-007
+      - models-and-practice-003
+      - models-and-practice-013
+  - index: 8
+    question: Bạn phân biệt điều kiện cần, điều kiện đủ và điều kiện cần và đủ khi diễn đạt yêu cầu chương trình
+      như thế nào?
+    knowledge: 'Ý nghĩa logic của điều kiện đủ (`P -> Q`: có P chắc chắn có Q), điều kiện cần (`Q -> P`: không có
+      P thì không thể có Q) và điều kiện cần và đủ (`P <-> Q`: tương đương hai chiều) khi đặc tả ràng buộc hệ thống.'
+    answer: '**Trả lời trực diện:**
+
+      Với kết quả mục tiêu $Q$, $P$ là **điều kiện đủ** nếu có $P$ chắc chắn có $Q$ (`P -> Q`), $P$ là **điều kiện
+      cần** nếu thiếu $P$ thì chắc chắn không thể có $Q$ (`Q -> P`, tức `!P -> !Q`), và $P$ là **điều kiện cần và
+      đủ** khi cả hai tương đương nhau hai chiều (`P <-> Q`).
+
+
+      **Bảng đối chiếu trong đặc tả kỹ thuật:**
+
+
+      | Loại điều kiện | Ký hiệu | Ngữ nghĩa thiết kế | Ví dụ thực tế |
+
+      |---|---|---|---|
+
+      | Điều kiện đủ | `P -> Q` | Hễ thỏa `P` là hệ thống phải cho `Q` (có thể có cách khác đạt `Q`) | Có quyền
+      `SUPER_ADMIN` $\to$ được xem trang cấu hình |
+
+      | Điều kiện cần | `Q -> P` (`!P -> !Q`) | Bắt buộc có `P` mới được phép có `Q`, nhưng có `P` vẫn chưa chắc
+      được `Q` | Đã đăng nhập (`isLoggedIn`) là điều kiện cần để thanh toán |
+
+      | Cần và đủ | `P <-> Q` | `P` đúng khi và chỉ khi `Q` đúng (dùng cho định nghĩa phân loại) | `n % 2 == 0`
+      $\iff$ `n` là số chẵn |
+
+
+      **Ví dụ minh họa (Guard check trong API):**
+
+      ```java
+
+      // Điều kiện cần: chưa xác thực email thì KHÔNG thể kích hoạt tài khoản (!verified -> !canActivate)
+
+      if (!user.isEmailVerified()) throw new IllegalStateException("Email verification required");
+
+      // Nhưng đã verified chưa chắc được kích hoạt nếu tài khoản đang bị khóa (cần thêm check không bị ban).
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Trong yêu cầu nghiệp vụ, lập trình viên hay đọc nhầm **"điều kiện cần"** thành **"điều kiện đủ"**: ví dụ
+      thấy *"Khách muốn rút tiền phải có số dư $\ge$ số tiền rút"* (điều kiện cần) mà bỏ qua các điều kiện khác
+      (tài khoản không bị đóng băng, chưa vượt hạn mức ngày), biến nó thành điều kiện đủ gây lỗ hổng bảo mật!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-language-008
+      - propositional-logic-003
+      - propositional-logic-004
+      - propositional-logic-012
+      - predicate-logic-007
+      - proof-methods-005
+      - models-and-practice-013
+  - index: 9
+    question: Bạn sẽ biến một yêu cầu nghiệp vụ mơ hồ thành các tiền điều kiện và hậu điều kiện có thể kiểm chứng
+      ra sao?
+    knowledge: 'Khái niệm lập trình theo hợp đồng (Design by Contract): tách yêu cầu thành tiền điều kiện (precondition
+      — ràng buộc đầu vào người gọi phải bảo đảm) và hậu điều kiện (postcondition — bảo đảm trạng thái đầu ra nếu
+      tiền điều kiện thỏa mãn) bằng vị từ kiểm chứng được.'
+    answer: '**Trả lời trực diện:**
+
+      Theo nguyên lý **Design by Contract**, ta loại bỏ tính từ mơ hồ ("hợp lệ", "nhanh", "đúng đắn") và chia yêu
+      cầu thành cặp **Tiền điều kiện (Precondition $P$)** — những vị từ có thể kiểm chứng bằng biểu thức logic trước
+      khi hàm chạy — và **Hậu điều kiện (Postcondition $Q$)** — những vị từ mô tả chính xác giá trị trả về, thay
+      đổi trạng thái và phần không bị thay đổi (frame condition) sau khi hàm kết thúc.
+
+
+      **Quy trình 4 bước hình thức hóa yêu cầu:**
+
+      - **1. Định danh miền giá trị & đơn vị:** Làm rõ kiểu, cận biên (`>` hay `>=`), tập rỗng, `null`, đơn vị tiền/thời
+      gian.
+
+      - **2. Viết Precondition ($P$):** Những ràng buộc đầu vào (ví dụ `amount > 0 && from != to && from.balance
+      >= amount`).
+
+      - **3. Viết Postcondition ($Q$):** Quan hệ giữa trạng thái cũ (`old`) và mới (`new`), ví dụ `from.balance
+      == old(from.balance) - amount` và `to.balance == old(to.balance) + amount`.
+
+      - **4. Xác định bất biến & nhánh lỗi:** Nếu $P$ bị vi phạm ở API công khai, hệ thống ném lỗi rõ ràng và cam
+      kết trạng thái giữ nguyên `old`.
+
+
+      **Ví dụ minh họa:**
+
+      Yêu cầu mơ hồ: *"Hàm tìm vị trí chèn điểm vào danh sách giữ nguyên thứ tự."*
+
+      - **Precondition:** `arr != null` và `∀i ∈ [0, n-2], arr[i] <= arr[i+1]`.
+
+      - **Postcondition:** Trả về chỉ số `idx ∈ [0, n]` sao cho `∀k < idx, arr[k] < x` và `∀k >= idx, arr[k] >=
+      x`.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Khi viết Postcondition cho hàm sửa trạng thái, luôn tự hỏi hai câu chốt: **(1) Tổng bất biến có bảo toàn
+      không?** (như `sum` hoặc số phần tử không mất) và **(2) Những phần nào KHÔNG được phép thay đổi?** (frame
+      condition — các tài khoản khác không bị đụng tới).
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-005
+      - mathematical-language-008
+      - mathematical-language-009
+      - propositional-logic-012
+      - propositional-logic-001
+      - propositional-logic-003
+      - predicate-logic-011
+      - predicate-logic-007
+      - proof-methods-001
+      - proof-methods-002
+      - proof-methods-013
+      - functions-011
+      - models-and-practice-003
+- groupID: 2
+  groupName: Tập hợp, quan hệ và hàm
+  questions:
+  - index: 0
+    question: Bạn sẽ chọn cách biểu diễn một tập đối tượng trong bài toán và kiểm tra tính đúng của phép hợp, giao,
+      hiệu như thế nào?
+    knowledge: Các cách mô tả tập hợp (liệt kê phần tử và đặc tả tính chất `set-builder`), định nghĩa hình thức
+      của phép hợp, giao, hiệu, phần bù và phương pháp chứng minh đẳng thức tập hợp qua quan hệ bao hàm hai chiều.
+    answer: "**Trả lời trực diện:**\nTa chọn cách **liệt kê phần tử** cho tập hữu hạn nhỏ (`Set.of(\"READ\", \"\
+      WRITE\")`) và dùng **đặc tả tính chất (set-builder: `{x ∈ U | P(x)}`)** cho tập lớn hoặc vô hạn; khi cần kiểm\
+      \ tra đẳng thức phép hợp (`∪`), giao (`∩`), hiệu (`\\`), ta chứng minh **bao hàm hai chiều ($A \\subseteq\
+      \ B$ và $B \\subseteq A$)** hoặc biến đổi tương đương theo luật đại số Boole trên vị từ thuộc về (`x ∈ S`).\n\
+      \n**Định nghĩa hình thức & Cách chọn biểu diễn:**\n- **Hợp ($A \\cup B$):** `{x | x ∈ A || x ∈ B}`.\n- **Giao\
+      \ ($A \\cap B$):** `{x | x ∈ A && x ∈ B}`.\n- **Hiệu ($A \\setminus B$):** `{x | x ∈ A && !(x ∈ B)}`.\n- **Chọn\
+      \ biểu diễn trong lập trình:** Dùng `HashSet` khi tập rời rạc; dùng `BitSet` (mặt nạ bit) khi vũ trụ $U$ là\
+      \ tập số nguyên nhỏ cố định (`O(1)` cho hợp/giao bằng `|` và `&`); dùng `Predicate<T>` (set-builder lười)\
+      \ khi tập quá lớn hoặc vô hạn.\n\n**Ví dụ minh họa (Chứng minh `A \\ (B ∪ C) = (A \\ B) ∩ (A \\ C)` bằng vị\
+      \ từ):**\n```text\nx ∈ A \\ (B ∪ C)  <=>  (x ∈ A) && !(x ∈ B || x ∈ C)\n                 <=>  (x ∈ A) && !(x\
+      \ ∈ B) && !(x ∈ C)       (De Morgan)\n                 <=>  ((x ∈ A) && !(x ∈ B)) && ((x ∈ A) && !(x ∈ C))\n\
+      \                 <=>  x ∈ (A \\ B) ∩ (A \\ C)\n```\n\n**Lưu ý thực tế & Bẫy phỏng vấn:**\n- Với tập hữu hạn\
+      \ nhỏ ($n$ tập con $\\le 4$), còn có thể kiểm chứng đẳng thức tập hợp bằng **bảng thuộc về (membership table)**\
+      \ gồm $2^n$ dòng tương tự bảng chân trị (cột `1`/`0` biểu thị `x` thuộc tập hay không).\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - mathematical-foundations-overview-007
+      - proof-methods-002
+      - proof-methods-005
+      - sets-001
+      - sets-003
+      - sets-005
+      - sets-006
+      - boolean-algebra-009
+      - boolean-algebra-010
+      - models-and-practice-002
+  - index: 1
+    question: Những sai lầm nào thường xảy ra khi nhầm tập hợp, dãy có thứ tự và đa tập trong xử lý dữ liệu?
+    knowledge: 'Bản chất phân biệt ba cấu trúc: tập hợp (set — không trùng lặp, không thứ tự), bộ/dãy (tuple/sequence
+      — có thứ tự, cho phép lặp) và đa tập (multiset/bag — không thứ tự nhưng đếm bội số phần tử), cùng hệ quả sai
+      lệch về kích thước và phép so sánh bằng.'
+    answer: '**Trả lời trực diện:**
+
+      Nhầm lẫn giữa **Tập hợp (Set)**, **Dãy/Bộ (Sequence/Tuple)** và **Đa tập (Multiset/Bag)** dẫn tới các bug
+      kinh điển về **mất dữ liệu trùng lặp** (khi ép List sang Set), **so sánh bằng sai ngữ nghĩa** (lệch thứ tự
+      hoặc lệch tần suất) và **tính sai tổng/trung bình**.
+
+
+      **Bảng phân biệt ba cấu trúc toán học:**
+
+
+      | Cấu trúc | Quan tâm thứ tự? | Cho phép phần tử trùng? | Ví dụ dữ liệu | Phép so sánh bằng |
+
+      |---|---|---|---|---|
+
+      | **Set** (`{a, b}`) | Không | Không | Tập quyền hạn (`roles`), tập ID duy nhất | `{1, 2} == {2, 1} == {1,
+      1, 2}` |
+
+      | **Tuple / List** (`(a, b)`) | **Có** | **Có** | Lộ trình các bước, tọa độ `(x, y)`, lịch sử giao dịch |
+      `(1, 2) != (2, 1)` và `(1, 1, 2) != (1, 2)` |
+
+      | **Multiset / Bag** | Không | **Có (đếm bội số)** | Giỏ hàng (2 táo, 1 cam), kết quả sau `sort`, từ khóa
+      | `Bag(1, 1, 2) == Bag(2, 1, 1) != Bag(1, 2)` |
+
+
+      **Ví dụ minh họa (Lỗi kiểm thử thuật toán sắp xếp):**
+
+      ```java
+
+      // SAI: dùng Set để kiểm tra mảng đầu ra của sort -> [1, 1, 5] và [1, 5, 5] ra cùng một Set {1, 5}!
+
+      assertEquals(Set.of(input), Set.of(sorted)); // Bỏ sót lỗi mất/nhân bản phần tử!
+
+      // ĐÚNG: phải kiểm tra theo Multiset (Map<Giá_trị, Số_lần_xuất_hiện>)!
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Trong SQL, `UNION` loại bỏ trùng lặp theo ngữ nghĩa **Set** (tốn công sort/hash deduplicate), còn `UNION
+      ALL` giữ nguyên mọi dòng theo ngữ nghĩa **Multiset/Bag** (nhanh hơn và không làm mất bản ghi trùng hợp lệ
+      trong báo cáo tài chính).
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - mathematical-foundations-overview-007
+      - mathematical-language-003
+      - mathematical-language-006
+      - sets-001
+      - sets-003
+      - sets-007
+      - sets-012
+      - sequences-and-sums-001
+      - counting-principles-007
+      - models-and-practice-002
+      - models-and-practice-003
+  - index: 2
+    question: Bạn sẽ dùng tích Descartes để mô hình hóa các tổ hợp trạng thái hoặc cặp dữ liệu như thế nào?
+    knowledge: Định nghĩa tích Descartes `A x B` (tập mọi cặp có thứ tự `(a, b)` với `a in A, b in B`), quy tắc
+      tính lực lượng `|A x B| = |A| * |B|` và ứng dụng biểu diễn không gian trạng thái đa chiều hay bảng quan hệ.
+    answer: '**Trả lời trực diện:**
+
+      **Tích Descartes $A \times B$** là tập hợp toàn bộ các bộ có thứ tự $(a, b)$ với $a \in A$ và $b \in B$, cho
+      phép ta mô hình hóa chính xác **một bảng dữ liệu quan hệ**, **ma trận kịch bản kiểm thử kết hợp** hoặc **không
+      gian trạng thái của hệ thống nhiều biến**, với tổng kích thước bằng tích lực lượng $|A| \times |B|$.
+
+
+      **Ứng dụng mô hình hóa thực tế:**
+
+      - **1. Không gian trạng thái đa chiều:** Nếu kết nối có `Status = {INIT, OPEN, CLOSED}` và `Auth = {ANON,
+      USER, ADMIN}`, toàn bộ không gian trạng thái là `Status × Auth` gồm $3 \times 3 = 9$ trạng thái.
+
+      - **2. Cơ sở dữ liệu quan hệ (Relational Model):** Một bảng có 3 cột với miền $D_1, D_2, D_3$ chính là một
+      tập con $R \subseteq D_1 \times D_2 \times D_3$.
+
+      - **3. Sinh bộ test tổ hợp (Combinatorial Testing):** Liệt kê mọi cặp tham số cần phủ khi thiết kế bảng test.
+
+
+      **Ví dụ minh họa (Cảnh báo `CROSS JOIN` trong SQL & Bùng nổ tổ hợp):**
+
+      ```text
+
+      Bảng Users (|U| = 10.000), Bảng Products (|P| = 5.000):
+
+      Nếu quên điều kiện ON khi JOIN -> sinh tích Descartes |U × P| = 50.000.000 dòng!
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Phép tích Descartes **không giao hoán** ($A \times B \ne B \times A$ khi $A \ne B$ vì $(a, b) \ne (b, a)$)
+      và khi bất kỳ tập thành phần nào rỗng thì tích rỗng ($A \times \emptyset = \emptyset$).
+
+      - Khi số chiều lớn (ví dụ 10 tham số mỗi tham số 4 giá trị $\implies 4^{10} > 10^6$ trạng thái), thay vì duyệt
+      toàn bộ tích Descartes để test, thực tế dùng **Pairwise Testing (2-wise)** chỉ phủ mọi cặp thuộc tính.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - mathematical-language-006
+      - sets-007
+      - sets-012
+      - relations-001
+      - relations-002
+      - cardinality-and-infinity-001
+      - cardinality-and-infinity-005
+      - algebraic-structures-010
+      - counting-principles-003
+      - models-and-practice-002
+      - models-and-practice-005
+  - index: 3
+    question: Bạn sẽ xác định một quan hệ có tính phản xạ, đối xứng, phản đối xứng hay bắc cầu bằng cách nào?
+    knowledge: 'Định nghĩa hình thức của bốn tính chất trên quan hệ hai ngôi `R subset A x A`: phản xạ (`(a, a)
+      in R`), đối xứng (`(a, b) -> (b, a)`), phản đối xứng (`(a, b)` và `(b, a) -> a = b`) và bắc cầu (`(a, b)`
+      và `(b, c) -> (a, c)`).'
+    answer: '**Trả lời trực diện:**
+
+      Để phân loại một quan hệ hai ngôi $R \subseteq A \times A$, ta kiểm tra từng điều kiện lượng từ trên toàn
+      bộ tập nền $A$ (hoặc trên ma trận kề / đồ thị có hướng của $R$): **phản xạ** kiểm tra mọi đỉnh có tự khuyên,
+      **đối xứng** kiểm tra mọi cung đều có chiều ngược, **phản đối xứng** cấm hai đỉnh khác nhau có cung hai chiều,
+      và **bắc cầu** kiểm tra mọi đường đi 2 bước đều có cạnh tắt 1 bước.
+
+
+      **Bảng tiêu chuẩn kiểm tra 4 tính chất trên tập $A$:**
+
+
+      | Tính chất | Định nghĩa hình thức | Cách kiểm tra trên đồ thị có hướng | Ví dụ điển hình |
+
+      |---|---|---|---|
+
+      | **Phản xạ (Reflexive)** | `∀a ∈ A, (a, a) ∈ R` | Mọi đỉnh đều có khuyên `(a -> a)` | Quan hệ `<=` trên số
+      nguyên |
+
+      | **Đối xứng (Symmetric)** | `∀a, b, (a, b) ∈ R -> (b, a) ∈ R` | Mọi cạnh nối hai đỉnh đều là hai chiều |
+      Quan hệ "cùng phòng ban", `=` |
+
+      | **Phản đối xứng (Antisymmetric)** | `∀a, b, (a, b) ∈ R && (b, a) ∈ R -> a = b` | Không có 2 đỉnh **khác
+      nhau** nối hai chiều | Quan hệ `<=`, "là tập con `⊆`" |
+
+      | **Bắc cầu (Transitive)** | `∀a, b, c, (a, b) ∈ R && (b, c) ∈ R -> (a, c) ∈ R` | Có đường `a -> b -> c` thì
+      phải có `a -> c` | Quan hệ `<`, `<=`, "phụ thuộc" |
+
+
+      **Ví dụ minh họa (Phá bẫy hay nhầm giữa Đối xứng và Phản đối xứng):**
+
+      Xét quan hệ đẳng thức `=` trên `Z`: nó **VỪA đối xứng VỪA phản đối xứng** (vì không có cặp `a != b` nào thỏa
+      `a = b`, nên điều kiện phản đối xứng đúng một cách rỗng!). Ngược lại, quan hệ `R = {(1, 2), (2, 1), (1, 3)}`
+      **không đối xứng** (thiếu `(3, 1)`) và cũng **không phản đối xứng** (vì có `(1, 2)` và `(2, 1)` với `1 !=
+      2`).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy phỏng vấn kinh điển:** *"Phản đối xứng có phải là phủ định của đối xứng không?"* — **KHÔNG!** Hai
+      tính chất này không đối lập loại trừ nhau: một quan hệ có thể thỏa cả hai (như `=` hoặc tập rỗng), thỏa một
+      trong hai, hoặc không thỏa tính chất nào cả!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - relations-005
+      - relations-006
+      - relations-003
+      - graph-theory-001
+      - graph-theory-011
+      - models-and-practice-002
+  - index: 4
+    question: Khi nào một quan hệ tương đương tạo ra các lớp tương đương hữu ích cho việc phân nhóm dữ liệu?
+    knowledge: Ba điều kiện của quan hệ tương đương (phản xạ, đối xứng, bắc cầu) và định lý phân hoạch (một quan
+      hệ tương đương chia tập nền thành các lớp tương đương rời nhau từng đôi một mà hợp của chúng bằng cả tập).
+    answer: '**Trả lời trực diện:**
+
+      Một quan hệ $R$ trên tập $A$ là **quan hệ tương đương** khi nó thỏa đồng thời cả **3 tính chất: phản xạ, đối
+      xứng và bắc cầu**; khi đó theo định lý phân hoạch, $R$ tự động chia $A$ thành các **lớp tương đương rời nhau
+      hoàn toàn** — cực kỳ hữu ích để phân nhóm (`GROUP BY`), gộp thực thể trùng (Union-Find) và thiết kế phân vùng
+      tương đương khi kiểm thử.
+
+
+      **Điều kiện & Hệ quả phân hoạch:**
+
+      - **Tính chất bắt buộc:** Nếu thiếu *bắc cầu*, phần tử A chung nhóm với B, B chung với C nhưng A không chung
+      với C $\implies$ các nhóm bị chồng lấn không thể chia rạch ròi được!
+
+      - **Định lý phân hoạch:** Mọi phần tử $x \in A$ rơi vào **đúng một** lớp tương đương $[x] = \{y \in A \mid
+      (x, y) \in R\}$. Hai lớp khác nhau thì giao rỗng ($[x] \cap [y] = \emptyset$) và hợp mọi lớp phủ kín $A$.
+
+
+      **Ví dụ minh họa (Hợp đồng `equals()` & `hashCode()` trong Java):**
+
+      Phương thức `equals()` trên một lớp Java **bắt buộc phải là một quan hệ tương đương** (phản xạ, đối xứng,
+      bắc cầu) để `HashMap`/`HashSet` phân nhóm các phần tử vào các bucket/lớp đồng nhất mà không làm thất lạc dữ
+      liệu. Trong bài toán nối thành phần liên thông đồ thị vô hướng, cấu trúc **Disjoint-Set (Union-Find)** quản
+      lý trực tiếp các lớp tương đương này.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy thực tế với "xấp xỉ bằng nhau" (`|a - b| <= eps`):** Quan hệ gần đúng của số thực có tính phản xạ
+      và đối xứng nhưng **KHÔNG có tính bắc cầu** (`1.0 ~ 1.4` và `1.4 ~ 1.8` với `eps=0.5`, nhưng `1.0 !~ 1.8`),
+      do đó **không phải quan hệ tương đương** và không thể dùng trực tiếp làm khóa `GROUP BY` hay `equals()`!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - mathematical-language-003
+      - sets-010
+      - relations-007
+      - relations-008
+      - advanced-combinatorics-007
+      - graph-theory-008
+      - graph-theory-011
+      - models-and-practice-002
+  - index: 5
+    question: Bạn sẽ phân biệt quan hệ thứ tự toàn phần và thứ tự bộ phận qua một bài toán phụ thuộc công việc ra
+      sao?
+    knowledge: Định nghĩa quan hệ thứ tự bộ phận (partial order — phản xạ, phản đối xứng, bắc cầu, cho phép tồn
+      tại cặp phần tử không so sánh được) so với thứ tự toàn phần (total order — mọi cặp phần tử đều so sánh được),
+      cùng liên hệ với sắp xếp topo.
+    answer: '**Trả lời trực diện:**
+
+      Cả hai đều là quan hệ có tính **phản xạ, phản đối xứng và bắc cầu**, nhưng **thứ tự bộ phận (Partial Order)**
+      cho phép tồn tại các phần tử **không so sánh được với nhau** (chạy song song được), còn **thứ tự toàn phần
+      (Total Order)** ép **mọi cặp phần tử đều phải có trước–sau rõ ràng** (xếp thành một hàng tuyến tính duy nhất).
+
+
+      **Bảng so sánh qua bài toán lập lịch công việc (Build / Task Graph):**
+
+
+      | Tiêu chí | Thứ tự bộ phận (Partial Order / DAG) | Thứ tự toàn phần (Total Order) |
+
+      |---|---|---|
+
+      | Điều kiện so sánh | Chỉ yêu cầu giữa cặp có phụ thuộc (`A` xong trước `B`) | **Mọi cặp `(x, y)`** đều phải
+      thỏa `x <= y` hoặc `y <= x` |
+
+      | Ý nghĩa với công việc | Task `UI` và `Backend` độc lập nhau $\to$ **chạy song song được** | Bắt buộc chọn
+      thứ tự chạy tuần tự trên 1 luồng |
+
+      | Quan hệ giữa hai dạng | Biểu diễn tự nhiên yêu cầu phụ thuộc thực tế | Kết quả của **Topological Sort**
+      (mở rộng tuyến tính từ partial order) |
+
+
+      **Ví dụ minh họa:**
+
+      Trong build hệ thống gồm 4 module: `Core -> Auth`, `Core -> Billing`, `Auth & Billing -> App`.
+
+      - Quan hệ "phải build trước" là **thứ tự bộ phận**: `Auth` và `Billing` không phụ thuộc nhau nên không cái
+      nào đứng trước cái nào bắt buộc.
+
+      - Thuật toán **Topological Sort** biến thứ tự bộ phận này thành một **thứ tự toàn phần** hợp lệ để chạy tuần
+      tự: `[Core, Auth, Billing, App]` hoặc `[Core, Billing, Auth, App]`.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Lưu ý quan trọng: Một thứ tự bộ phận nói chung có **nhiều hơn một** thứ tự toàn phần mở rộng hợp lệ! Nếu
+      ứng dụng cần lịch build tất định (deterministic), phải đặt thêm tiêu chí phụ (tie-breaker như theo tên alphabet)
+      khi chạy Topological Sort.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - relations-005
+      - relations-012
+      - functions-009
+      - orders-and-lattices-001
+      - orders-and-lattices-011
+      - graph-theory-014
+      - paths-and-networks-005
+      - models-and-practice-002
+  - index: 6
+    question: Bạn sẽ kiểm tra một hàm có đơn ánh, toàn ánh hoặc song ánh như thế nào?
+    knowledge: Định nghĩa ánh xạ đơn ánh (injective — hai đầu vào khác nhau cho hai đầu ra khác nhau), toàn ánh
+      (surjective — mọi phần tử tập đích đều có ít nhất một nghịch ảnh) và song ánh (bijective — vừa đơn ánh vừa
+      toàn ánh).
+    answer: '**Trả lời trực diện:**
+
+      Cho hàm $f: A \to B$, ta kiểm tra **đơn ánh (injective)** bằng cách chứng minh không có hai đầu vào khác nhau
+      cho cùng đầu ra ($f(x_1) = f(x_2) \implies x_1 = x_2$), kiểm tra **toàn ánh (surjective)** bằng cách chứng
+      minh mọi phần tử $y \in B$ đều có ít nhất một $x \in A$ sao cho $f(x) = y$, và hàm là **song ánh (bijective)**
+      khi thỏa mãn **đồng thời cả hai**.
+
+
+      **Bảng kiểm tra nhanh & Lực lượng tập hữu hạn:**
+
+
+      | Tính chất | Điều kiện hình thức | Ràng buộc kích thước (tập hữu hạn) | Ví dụ trong lập trình |
+
+      |---|---|---|---|
+
+      | **Đơn ánh (1-1)** | `f(x1) == f(x2) -> x1 == x2` | `|A| <= |B|` | Gán `UUID` duy nhất cho mỗi user (không
+      đụng độ) |
+
+      | **Toàn ánh (Onto)** | `∀y ∈ B, ∃x ∈ A: f(x) = y` | `|A| >= |B|` | Hash table có mọi bucket đều nhận ít nhất
+      1 khóa |
+
+      | **Song ánh (1-1 & Onto)** | Vừa đơn ánh vừa toàn ánh | **`|A| == |B|`** | Mã hóa Base64/Hex có giải mã ngược,
+      đánh số `0..n-1` |
+
+
+      **Ví dụ minh họa (Hàm `f(n) = 2n` trên hai tập đích khác nhau):**
+
+      - Xét $f: \mathbb{Z} \to \mathbb{Z}$: **Đơn ánh** (vì $2n_1 = 2n_2 \implies n_1 = n_2$), nhưng **không toàn
+      ánh** (số lẻ như `3` không có nghịch ảnh nguyên) $\implies$ không song ánh.
+
+      - Nếu thu hẹp tập đích thành tập số chẵn $2\mathbb{Z}$ ($f: \mathbb{Z} \to 2\mathbb{Z}$): lúc này hàm trở
+      thành **song ánh**!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Luôn kiểm tra kỹ **tập nguồn ($A$) và tập đích ($B$)** trước khi kết luận: chỉ thay đổi tập nguồn (như từ
+      $\mathbb{R}$ sang $\mathbb{R}_{\ge 0}$ cho hàm $f(x) = x^2$) cũng đủ biến một hàm không đơn ánh thành đơn
+      ánh!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-004
+      - functions-004
+      - functions-008
+      - cardinality-and-infinity-002
+      - single-variable-calculus-001
+      - models-and-practice-002
+  - index: 7
+    question: Khả năng đảo ngược của một hàm liên quan thế nào đến việc khôi phục dữ liệu từ kết quả biến đổi?
+    knowledge: Điều kiện cần và đủ để một hàm có hàm ngược `f^-1` là tính song ánh trên miền xác định và miền giá
+      trị tương ứng, giúp giải thích khi nào thông tin bị mất không thể khôi phục do đụng độ đầu ra.
+    answer: '**Trả lời trực diện:**
+
+      Một phép biến đổi dữ liệu $f: A \to B$ **chỉ có thể khôi phục chính xác 100% đầu vào gốc (có hàm ngược $f^{-1}$)**
+      khi và chỉ khi $f$ là **song ánh** trên cặp miền $(A, B)$ (hoặc ít nhất **đơn ánh** nếu ta chỉ giải mã trên
+      tập ảnh $f(A)$); nếu hàm không đơn ánh (nhiều input cho cùng 1 output), thông tin đã bị mất và không thể giải
+      ngược duy nhất.
+
+
+      **Phân loại các phép biến đổi dữ liệu thực tế:**
+
+      - **Song ánh (Khả nghịch hoàn toàn):** Mã hóa đối xứng (AES với khóa cố định), nén không mất dữ liệu (gzip/LZ77
+      trên tập chuỗi byte), đổi hệ cơ số thập phân $\leftrightarrow$ nhị phân — luôn khôi phục được dữ liệu gốc
+      qua $f^{-1}$.
+
+      - **Không đơn ánh (Mất thông tin — một chiều thực sự):** Hàm băm (SHA-256, `hashCode()`), `x % 10`, làm tròn
+      số thực, hoặc nén mất dữ liệu (JPEG) — vì nhiều đầu vào khác nhau va chạm vào cùng một kết quả, từ kết quả
+      không thể biết đầu vào nào đã sinh ra nó!
+
+
+      **Ví dụ minh họa:**
+
+      ```text
+
+      f(x) = x % 100: f(42) = 42 và f(142) = 42 -> không đơn ánh.
+
+      Khi nhận được kết quả 42, không tồn tại hàm ngược nào biết chắc bản gốc là 42 hay 142!
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Bẫy kinh điển: hay nhầm **Mã hóa (Encryption — phải khả nghịch/song ánh để giải mã)** với **Băm mật khẩu
+      (Hashing — cố ý không khả nghịch, kết hợp salt để chống tra bảng ngược)** hoặc **Base64 Encoding (song ánh
+      công khai, hoàn toàn không phải bảo mật)**.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - functions-006
+      - functions-004
+      - cardinality-and-infinity-002
+      - cardinality-and-infinity-010
+      - information-theory-011
+      - single-variable-calculus-001
+      - models-and-practice-002
+      - models-and-practice-009
+  - index: 8
+    question: Bạn sẽ lý giải tác động của thứ tự trong phép hợp thành hai hàm bằng ví dụ nào?
+    knowledge: Định nghĩa phép hợp thành hàm `(g o f)(x) = g(f(x))`, điều kiện khớp miền giá trị của hàm trong với
+      miền xác định của hàm ngoài và tính chất không giao hoán nói chung của phép hợp thành.
+    answer: "**Trả lời trực diện:**\nPhép hợp thành **`(g ∘ f)(x) = g(f(x))`** chạy `f` trước rồi truyền kết quả\
+      \ làm đầu vào cho `g`; nói chung phép hợp thành **có tính kết hợp nhưng KHÔNG giao hoán (`g ∘ f != f ∘ g`)**,\
+      \ và chỉ hợp lệ khi tập ảnh của `f` nằm lọt trong miền xác định của `g`.\n\n**Hai điều kiện kỹ thuật của hợp\
+      \ thành hàm:**\n- **Khớp kiểu / Miền xác định:** Nếu $f: A \\to B$ và $g: C \\to D$, thì $g \\circ f$ chỉ\
+      \ chạy an toàn khi $B \\subseteq C$ (mọi giá trị `f` trả về đều hợp lệ cho tiền điều kiện của `g`).\n- **Thứ\
+      \ tự thực thi quyết định kết quả:** Đảo thứ tự `f(g(x))` vs `g(f(x))` thường tạo ra giá trị khác nhau hoàn\
+      \ toàn hoặc làm vi phạm tiền điều kiện.\n\n**Ví dụ minh họa (Số học & Xử lý dữ liệu):**\n- **Ví dụ toán:**\
+      \ $f(x) = x + 1$, $g(x) = x^2$.\n  - `(g ∘ f)(3) = g(f(3)) = (3 + 1)^2 = 16`.\n  - `(f ∘ g)(3) = f(g(3)) =\
+      \ 3^2 + 1 = 10` $\\ne 16$.\n- **Ví dụ kỹ thuật:** Chuỗi biến đổi văn bản `hash(normalize(email))` (chuẩn hóa\
+      \ chữ thường/trim trước rồi mới băm) cho kết quả đúng, còn đảo ngược `normalize(hash(email))` mất hoàn toàn\
+      \ khả năng khớp `Alice@X.com` với `alice@x.com`!\n\n**Lưu ý thực tế & Bẫy phỏng vấn:**\n- Trong **Pipeline\
+      \ Middleware / Filter HTTP** hoặc chuỗi biến đổi ảnh (Scale rồi Blur vs Blur rồi Scale), thứ tự hợp thành\
+      \ ảnh hưởng trực tiếp cả **tính đúng (an ninh/xác thực trước, xử lý nghiệp vụ sau)** lẫn **hiệu năng** (lọc\
+      \ dữ liệu giảm kích thước trước khi sắp xếp hoặc tính toán nặng).\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-003
+      - functions-005
+      - functions-011
+      - matrices-and-linear-systems-004
+      - single-variable-calculus-001
+      - models-and-practice-002
+- groupID: 3
+  groupName: Tổ hợp đếm và cấu trúc đồ thị, cây
+  questions:
+  - index: 0
+    question: Bạn sẽ sử dụng nguyên lý cộng và nguyên lý nhân để đếm số trường hợp cần kiểm thử ra sao?
+    knowledge: Nguyên lý cộng (đếm hợp các tập trường hợp rời nhau từng đôi một) và nguyên lý nhân (đếm chuỗi lựa
+      chọn tuần tự nhiều bước độc lập về số cách chọn), cùng điều kiện áp dụng để tránh đếm trùng hoặc đếm thiếu.
+    answer: '**Trả lời trực diện:**
+
+      Ta dùng **Nguyên lý cộng** khi phân chia bài toán thành các nhánh **loại trừ lẫn nhau (rời nhau từng đôi một)**
+      — lấy tổng số cách từng nhánh; và dùng **Nguyên lý nhân** khi một trường hợp kiểm thử được tạo từ **chuỗi
+      nhiều bước lựa chọn nối tiếp nhau** (mỗi bước có số lựa chọn độc lập) — lấy tích các lựa chọn.
+
+
+      **Bảng phân biệt điều kiện áp dụng:**
+
+
+      | Nguyên lý | Cấu trúc tình huống | Công thức | Điều kiện bắt buộc |
+
+      |---|---|---|---|
+
+      | **Nguyên lý cộng** | Chọn 1 trong nhiều phương án (`OR` rời nhau) | `n_1 + n_2 + ... + n_k` | Các tập trường
+      hợp **không giao nhau** (nếu giao phải trừ phần trùng) |
+
+      | **Nguyên lý nhân** | Thực hiện lần lượt nhiều bước (`AND` nối tiếp) | `n_1 * n_2 * ... * n_k` | Số cách
+      chọn ở bước sau **không đổi** theo lựa chọn cụ thể ở bước trước |
+
+
+      **Ví dụ minh họa (Đếm ca kiểm thử API đăng nhập):**
+
+      - Chọn phương thức đăng nhập: Email (2 kiểu định dạng) **HOẶC** SĐT (3 mã vùng) $\implies$ `2 + 3 = 5` cách
+      định danh (Nguyên lý cộng).
+
+      - Mỗi định danh kết hợp với 2 trạng thái mật khẩu (đúng/sai) **VÀ** 2 loại thiết bị (web/mobile) $\implies$
+      `5 * 2 * 2 = 20` test case (Nguyên lý nhân).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy đếm trùng ở Nguyên lý cộng:** Nếu chia nhánh *"mật khẩu thiếu chữ hoa"* và *"mật khẩu thiếu số"* mà
+      không loại phần giao *"thiếu cả hai"*, phép cộng thẳng sẽ đếm trùng!
+
+      - **Bẫy phụ thuộc ở Nguyên lý nhân:** Nếu lựa chọn bước 1 làm thay đổi số lựa chọn hợp lệ ở bước 2 (ví dụ
+      chọn user `GUEST` thì không có trang `Admin`), phải tách cây trường hợp và dùng kết hợp nguyên lý cộng + nhân
+      theo từng nhánh.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-002
+      - mathematical-foundations-overview-005
+      - cardinality-and-infinity-001
+      - counting-principles-002
+      - counting-principles-003
+      - counting-principles-004
+      - probability-basics-004
+      - models-and-practice-005
+  - index: 1
+    question: Bạn phân biệt chỉnh hợp, hoán vị và tổ hợp khi giải bài toán lựa chọn như thế nào?
+    knowledge: 'Tiêu chí phân biệt ba phép đếm cơ bản: xét xem có chọn tất cả hay một phần tập gốc, có phân biệt
+      thứ tự sắp xếp giữa các phần tử được chọn hay không (hoán vị `n!`, chỉnh hợp `P(n, k)`, tổ hợp `C(n, k)`).'
+    answer: '**Trả lời trực diện:**
+
+      Để chọn đúng công thức giữa **Hoán vị**, **Chỉnh hợp** và **Tổ hợp** từ tập $n$ phần tử phân biệt, ta trả
+      lời hai câu hỏi: **(1) Có phân biệt thứ tự sắp xếp kết quả không?** và **(2) Có lấy toàn bộ $n$ phần tử hay
+      chỉ chọn ra $k$ phần tử?**
+
+
+      **Bảng so sánh ba phép đếm cơ bản (không lặp):**
+
+
+      | Phép đếm | Số phần tử lấy | Phân biệt thứ tự? | Công thức | Ví dụ thực tế |
+
+      |---|---|---|---|---|
+
+      | **Hoán vị (Permutation)** | Toàn bộ $n$ phần tử | **Có** | `n!` | Số thứ tự chạy ngẫu nhiên cho `n` unit
+      test |
+
+      | **Chỉnh hợp (k-Permutation)** | $k$ phần tử ($k \le n$) | **Có** | `P(n, k) = n! / (n - k)!` | Chọn 3 máy
+      từ 10 máy đóng vai trò `(Leader, Follower1, Follower2)` |
+
+      | **Tổ hợp (Combination)** | $k$ phần tử ($k \le n$) | **Không** | `C(n, k) = n! / (k! * (n - k)!)` | Chọn
+      một nhóm 3 máy từ 10 máy làm tập replica ngang hàng |
+
+
+      **Ví dụ minh họa (Thử cùng tập $n = 4$ người `{A, B, C, D}` chọn $k = 2$):**
+
+      - Chọn **2 người tạo thành 1 đội không phân vai** (Tổ hợp): `C(4, 2) = 6` đội (`{A, B}` giống `{B, A}`).
+
+      - Chọn **1 trưởng nhóm + 1 phó nhóm** (Chỉnh hợp): `P(4, 2) = 4 * 3 = 12` cặp (`(A, B)` khác `(B, A)`).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy "có lặp" vs "không lặp":** Ba công thức chuẩn trên giả định **chọn không hoàn lại** (mỗi phần tử tối
+      đa 1 lần); nếu cho phép lặp lại (như mã PIN 4 chữ số từ 0–9), số cách là $n^k = 10^4$ chứ không phải $P(10,
+      4)$.
+
+      - Khi cài đặt tính `C(n, k)` bằng code cho $n$ lớn, không tính trực tiếp `n!` vì rất dễ tràn `long` ở `n =
+      21`; hãy rút gọn nhân–chia xen kẽ từng bước (`res = res * (n - i + 1) / i`) hoặc dùng quy hoạch động Tam giác
+      Pascal.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - cardinality-and-infinity-001
+      - sequences-and-sums-010
+      - counting-principles-005
+      - counting-principles-006
+      - counting-principles-007
+      - advanced-combinatorics-002
+      - advanced-combinatorics-003
+      - probability-basics-004
+      - models-and-practice-005
+  - index: 2
+    question: Khi nào nguyên lý chuồng bồ câu giúp chứng minh chắc chắn tồn tại va chạm hoặc trùng lặp?
+    knowledge: Phát biểu nguyên lý chuồng bồ câu (Pigeonhole Principle — ánh xạ từ tập n phần tử sang tập m phần
+      tử với `n > m` chắc chắn tồn tại va chạm) và dạng tổng quát `ceil(n / m)` để chứng minh tồn tại trùng lặp
+      trong bảng băm hoặc nén dữ liệu.
+    answer: '**Trả lời trực diện:**
+
+      **Nguyên lý chuồng bồ câu (Pigeonhole Principle)** khẳng định nếu ánh xạ $n$ đối tượng ("chim") vào $m$ ngăn
+      ("chuồng") với **$n > m$**, thì **chắc chắn 100% tồn tại ít nhất một ngăn chứa từ 2 đối tượng trở lên** (và
+      dạng tổng quát là ít nhất **$\lceil n / m \rceil$** đối tượng).
+
+
+      **Ứng dụng chứng minh giới hạn bất khả thi trong Khoa học máy tính:**
+
+      - **Va chạm bảng băm (Hash Collision):** Hàm băm ánh xạ không gian khóa lớn (hoặc vô hạn chuỗi) sang dải cố
+      định $2^{256}$ giá trị $\implies$ tồn tại vô số cặp chuỗi khác nhau có cùng mã băm.
+
+      - **Giới hạn nén không mất dữ liệu (Lossless Compression):** Không tồn tại thuật toán nén không mất dữ liệu
+      nào có thể làm ngắn **mọi** tệp tin kích thước $\le N$ bit, vì số chuỗi ngắn hơn $N$ bit ($2^N - 1$) ít hơn
+      tổng số chuỗi độ dài $N$ ($2^N$) — bắt buộc phải có tệp bị giữ nguyên hoặc phình to!
+
+
+      **Ví dụ minh họa (Dạng tổng quát $\lceil n / m \rceil$):**
+
+      Phân tán `100` request vào `8` shard máy chủ: bất kể thuật toán cân bằng tải thông minh thế nào, chắc chắn
+      có ít nhất một shard phải gánh ít nhất $\lceil 100 / 8 \rceil = 13$ request.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Nguyên lý chuồng bồ câu chỉ chứng minh **sự tồn tại chắc chắn (existence)** của va chạm, không tự động chỉ
+      ra *tìm thấy* cặp va chạm đó ở đâu — nhưng là lập luận sắc bén để bác bỏ mọi lời hứa hẹn *"không bao giờ đụng
+      độ"* hay *"nén mọi file nhỏ đi ít nhất 1 byte"*.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - proof-methods-008
+      - cardinality-and-infinity-001
+      - cardinality-and-infinity-008
+      - cardinality-and-infinity-010
+      - counting-principles-011
+  - index: 3
+    question: Bạn sẽ áp dụng nguyên lý bao hàm và loại trừ để đếm những trường hợp giao nhau như thế nào?
+    knowledge: Công thức nguyên lý bao hàm - loại trừ (Inclusion-Exclusion Principle) cộng các lực lượng đơn, trừ
+      phần giao đôi, cộng lại phần giao ba nhằm hiệu chỉnh phần tử bị đếm lặp khi các tập trường hợp không rời nhau.
+    answer: '**Trả lời trực diện:**
+
+      Khi cần đếm số phần tử trong hợp các tập **có giao nhau (không rời nhau)**, ta áp dụng **Nguyên lý Bao hàm
+      – Loại trừ (Inclusion–Exclusion)**: cộng kích thước từng tập đơn, trừ đi phần giao đôi bị đếm trùng, cộng
+      lại phần giao ba bị trừ quá tay, và cứ thế đan dấu qua mọi giao bội.
+
+
+      **Công thức chuẩn cho 2 và 3 tập:**
+
+      - **Với 2 tập:** $|A \cup B| = |A| + |B| - |A \cap B|$.
+
+      - **Với 3 tập:** $|A \cup B \cup C| = |A| + |B| + |C| - |A \cap B| - |A \cap C| - |B \cap C| + |A \cap B \cap
+      C|$.
+
+      - **Ý tưởng chứng minh nhanh:** Một phần tử thuộc đúng $r$ tập được cộng $\binom{r}{1} - \binom{r}{2} + \binom{r}{3}
+      - \dots = 1$ lần duy nhất!
+
+
+      **Ví dụ minh họa (Đếm số nguyên từ 1 đến 100 chia hết cho 2 hoặc 3 hoặc 5):**
+
+      - Chia hết cho 2: `50`, cho 3: `33`, cho 5: `20`.
+
+      - Giao đôi (chia hết cho 6, 10, 15): `16`, `10`, `6`.
+
+      - Giao ba (chia hết cho 30): `3`.
+
+      - Kết quả = `(50 + 33 + 20) - (16 + 10 + 6) + 3 = 74` số.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Độ phức tạp của công thức cho $k$ tập đòi hỏi xét $2^k - 1$ giao tập con, nên chỉ hiệu quả khi $k$ nhỏ ($k
+      \le 20$); nếu đếm các phần tử **không thuộc tập nào**, lấy tổng vũ trụ trừ đi hợp $|U| - |\bigcup A_i|$ rất
+      tiện trong bài toán mật mã và đếm tổ hợp có ràng buộc.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - sets-003
+      - sets-011
+      - cardinality-and-infinity-001
+      - counting-principles-002
+      - counting-principles-004
+      - advanced-combinatorics-001
+      - models-and-practice-005
+  - index: 4
+    question: Bạn sẽ sử dụng đồ thị để mô hình hóa quan hệ phụ thuộc giữa các thành phần phần mềm ra sao?
+    knowledge: Mô hình hóa hệ thống thành đồ thị `G = (V, E)` với đỉnh đại diện thực thể/module và cạnh biểu diễn
+      hướng phụ thuộc, bậc vào/ra (in-degree/out-degree) và tính chất liên thông.
+    answer: '**Trả lời trực diện:**
+
+      Ta mô hình hóa hệ thống thành đồ thị có hướng $G = (V, E)$, trong đó mỗi **đỉnh $v \in V$** là một module/service/task,
+      và mỗi **cạnh có hướng $(u \to v) \in E$** biểu diễn quan hệ "$u$ phụ thuộc vào $v$" (hoặc "$u$ phải chạy
+      trước $v$"); từ đó dùng **bậc vào/ra** và **duyệt đồ thị** để phân tích tác động thay đổi, tìm điểm nghẽn
+      và lập lịch build.
+
+
+      **Ánh xạ các đại lượng đồ thị sang ý nghĩa kỹ thuật:**
+
+      - **Out-degree (bậc ra) cao (khi cạnh `u -> v` nghĩa là `u` gọi `v`):** Module `u` phụ thuộc quá nhiều thành
+      phần khác $\implies$ dễ gãy khi bất kỳ dependency nào thay đổi.
+
+      - **In-degree (bậc vào) cao:** Thành phần lõi được nhiều module khác phụ thuộc $\implies$ cần ổn định API
+      cực cao (Stable Dependencies Principle); thay đổi ở đây ảnh hưởng diện rộng (tìm bằng BFS/DFS ngược).
+
+      - **Thành phần liên thông mạnh (SCC):** Nhóm các module phụ thuộc vòng vào nhau, không thể tách rời để triển
+      khai hay biên dịch độc lập.
+
+
+      **Ví dụ minh họa (Phân tích tác động — Blast Radius):**
+
+      Nếu thư viện `CryptoCore` cần nâng cấp phá vỡ tương thích ngược, ta chỉ cần chạy **BFS/DFS ngược** theo các
+      cạnh phụ thuộc từ đỉnh `CryptoCore` để liệt kê chính xác 100% các service trực tiếp và gián tiếp chịu ảnh
+      hưởng.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Trước khi phân tích, **luôn quy ước rõ chiều mũi tên** (`A -> B` nghĩa là "`A` phụ thuộc `B`" hay "`A` phải
+      chạy trước `B`") vì hai quy ước này ngược chiều nhau hoàn toàn khi đọc `in-degree` và thứ tự Topological Sort!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - relations-012
+      - relations-010
+      - graph-theory-001
+      - graph-theory-002
+      - graph-theory-004
+      - graph-theory-008
+      - graph-theory-014
+      - paths-and-networks-005
+      - models-and-practice-002
+  - index: 5
+    question: Bạn sẽ phân biệt đồ thị có hướng, vô hướng, có trọng số và không trọng số khi chọn mô hình bài toán
+      như thế nào?
+    knowledge: 'Bốn biến thể cấu trúc đồ thị theo hai trục độc lập: tính đối xứng của cạnh (vô hướng so với có hướng
+      để phân biệt quan hệ hai chiều và quan hệ một chiều) và nhãn trọng số (không trọng số đếm số bước so với có
+      trọng số mô hình hóa chi phí, độ trễ).'
+    answer: '**Trả lời trực diện:**
+
+      Ta chọn mô hình đồ thị dựa theo **hai trục độc lập**: trục **hướng** (cạnh có đối xứng hai chiều hay bất đối
+      xứng một chiều) và trục **trọng số** (các cạnh có chi phí đồng nhất bằng 1 hay có độ dài/độ trễ/chi phí khác
+      nhau).
+
+
+      **Ma trận 4 biến thể đồ thị & Thuật toán đường đi ngắn nhất tương ứng:**
+
+
+      | Biến thể | Ý nghĩa thực tế | Ví dụ bài toán | Thuật toán chuẩn tìm đường ngắn nhất |
+
+      |---|---|---|---|
+
+      | **Vô hướng, không trọng số** | Quan hệ đối xứng, mọi bước như nhau | Mạng bạn bè, số bước nhảy ít nhất |
+      **BFS** ($O(V + E)$) |
+
+      | **Có hướng, không trọng số** | Quan hệ một chiều, đếm số hop | Theo dõi (Follow), phụ thuộc package | **BFS**
+      / **Topological Sort** ($O(V + E)$) |
+
+      | **Có/Vô hướng, trọng số dương** | Có chi phí, khoảng cách, độ trễ $\ge 0$ | Bản đồ giao thông, định tuyến
+      mạng theo ping | **Dijkstra** ($O((V+E)\log V)$) |
+
+      | **Có hướng, trọng số âm** | Chi phí có thể âm (hoàn tiền, chênh lệch tỷ giá) | Arbitrage tiền tệ, ràng buộc
+      hiệu (difference constraints) | **Bellman–Ford** ($O(VE)$) |
+
+
+      **Ví dụ minh họa:**
+
+      - Mô hình kết nối cáp mạng giữa hai switch dùng **đồ thị vô hướng có trọng số** (trọng số = độ trễ ms hoặc
+      băng thông nghịch đảo), trong khi mô hình dòng tiền chuyển khoản dùng **đồ thị có hướng có trọng số** (chỉ
+      đi một chiều từ người gửi sang người nhận).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy chọn thuật toán:** Dùng **BFS** cho đồ thị có trọng số khác nhau sẽ ra kết quả sai (BFS chỉ tối ưu
+      số cạnh chứ không tối ưu tổng trọng số); ngược lại dùng **Dijkstra** khi có cạnh trọng số âm cũng sai vì giả
+      định tham lam *"độ dài đường đi luôn không giảm khi thêm cạnh"* bị phá vỡ!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - graph-theory-002
+      - graph-theory-014
+      - graph-theory-001
+      - paths-and-networks-001
+      - paths-and-networks-002
+      - models-and-practice-002
+  - index: 6
+    question: Bạn sẽ xác định khi nào một cấu trúc đồ thị có chu trình và điều đó ảnh hưởng đến việc sắp thứ tự
+      công việc ra sao?
+    knowledge: Khái niệm đường đi và chu trình trong đồ thị có hướng (DAG so với đồ thị có chu trình), lý do chu
+      trình tạo phụ thuộc vòng khiến không tồn tại thứ tự topo hợp lệ cho việc lập lịch công việc.
+    answer: '**Trả lời trực diện:**
+
+      Trong đồ thị phụ thuộc có hướng, **chu trình** tồn tại khi có ít nhất một đường đi xuất phát từ một đỉnh quay
+      về chính nó (như $A \to B \to C \to A$); một đồ thị có chu trình **không bao giờ có thứ tự Topo (Topological
+      Sort) hợp lệ** vì mọi đỉnh trong chu trình đều đòi đứng trước chính nó, làm lịch công việc hoặc build hệ thống
+      bế tắc hoàn toàn.
+
+
+      **Hai thuật toán phát hiện chu trình chuẩn:**
+
+      - **1. Thuật toán Kahn (Dùng BFS theo bậc vào `in-degree`):** Đưa các đỉnh `in-degree == 0` vào queue, lấy
+      ra và giảm `in-degree` hàng xóm. Nếu kết thúc mà số đỉnh đã lấy **nhỏ hơn $|V|$** $\implies$ chắc chắn tồn
+      tại chu trình!
+
+      - **2. DFS 3 màu (`UNVISITED / VISITING / VISITED`):** Khi đang duyệt từ `u` (màu `VISITING`, nằm trên recursion
+      stack hiện tại) mà gặp cạnh đi tới đỉnh `v` cũng đang mang màu `VISITING` (back-edge) $\implies$ phát hiện
+      ngay chu trình!
+
+
+      **Ví dụ minh họa:**
+
+      ```text
+
+      Build 3 module: Auth -> Core -> Config -> Auth
+
+      In-degree của cả 3 đều bằng 1 -> Không đỉnh nào có in-degree = 0 -> Thuật toán Kahn trả về 0 đỉnh (báo lỗi
+      Circular Dependency!).
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy phỏng vấn kinh điển:** Trong đồ thị **có hướng**, dùng DFS chỉ giữ mảng `boolean[] visited` (2 trạng
+      thái) như đồ thị vô hướng là **SAI**! Nếu `A -> B`, `A -> C`, và `C -> B` (hình thoi DAG hoàn toàn không có
+      chu trình), `B` được thăm từ `A` rồi sau đó `C` nhìn thấy `B` đã `visited` sẽ báo nhầm là chu trình! Bắt buộc
+      phải phân biệt **`visiting` (đang trên stack hiện tại)** với **`visited` (đã xong hoàn toàn)**.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - relations-012
+      - orders-and-lattices-011
+      - graph-theory-014
+      - graph-theory-007
+      - graph-theory-002
+      - paths-and-networks-005
+      - models-and-practice-002
+  - index: 7
+    question: Bạn sẽ giải thích vì sao cây có những tính chất hữu ích cho việc biểu diễn cấu trúc phân cấp như thế
+      nào?
+    knowledge: Định nghĩa cây (đồ thị vô hướng liên thông không chu trình, có `|V| - 1` cạnh, hoặc đồ thị có gốc
+      với đường đi duy nhất từ gốc đến mỗi nút) và các hệ quả cấu trúc như phân tầng cha-con, độ sâu và tính đệ
+      quy tự nhiên.
+    answer: '**Trả lời trực diện:**
+
+      **Cây (Tree)** là đồ thị vô hướng **liên thông và không có chu trình** (có đúng $|V| - 1$ cạnh); khi chọn
+      một nút làm gốc, mọi nút khác đều có **duy nhất một đường đi từ gốc tới nó**, biến cây thành cấu trúc lý tưởng
+      cho dữ liệu phân cấp vì không có phụ thuộc vòng, phân tầng cha–con rõ ràng và phân rã đệ quy tự nhiên.
+
+
+      **Bốn tính chất tương đương đặc trưng của Cây ($n$ đỉnh):**
+
+      - Liên thông và không có chu trình.
+
+      - Liên thông và có đúng **$n - 1$ cạnh** (thêm 1 cạnh bất kỳ lập tức tạo đúng 1 chu trình; bỏ 1 cạnh bất kỳ
+      làm cây đứt đôi).
+
+      - Giữa hai đỉnh bất kỳ tồn tại **đúng một đường đi đơn duy nhất**.
+
+      - Khi gắn gốc (Rooted Tree): mỗi nút con có **tối đa 1 cha**, định nghĩa rõ `depth`, `height`, và mọi cây
+      con (subtree) lại là một cây độc lập.
+
+
+      **Ví dụ minh họa:**
+
+      Cây thư mục hệ điều hành, cây DOM HTML, cây cú pháp trừu tượng (AST) của trình biên dịch và chỉ mục B-Tree
+      trong database đều dựa vào tính chất **"1 cha, không chu trình, đường đi duy nhất"** để tính quyền kế thừa,
+      duyệt đệ quy và tìm kiếm trong $O(\text{height}) = O(\log N)$ trên cây cân bằng.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Lưu ý độ cao cây suy biến:** Tính chất tìm kiếm nhanh $O(\log N)$ chỉ đúng khi cây giữ được cân bằng;
+      một cây nhị phân lệch hoàn toàn (skewed tree) vẫn là cây hợp lệ nhưng độ cao thành $N$, làm thuật toán thoái
+      hóa thành $O(N)$ và dễ gây tràn stack nếu duyệt đệ quy!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-005
+      - graph-theory-014
+      - graph-theory-007
+      - graph-theory-008
+      - trees-001
+      - trees-003
+      - trees-004
+      - trees-005
+      - trees-011
+- groupID: 4
+  groupName: Phương pháp chứng minh, quy nạp và bất biến vòng lặp
+  questions:
+  - index: 0
+    question: Bạn sẽ lựa chọn cách chứng minh trực tiếp một mệnh đề toán học qua chuỗi suy luận nào?
+    knowledge: 'Cấu trúc chứng minh trực tiếp cho mệnh đề `P -> Q`: xuất phát từ giả thiết P đúng, áp dụng các định
+      nghĩa, tiên đề và quy tắc suy diễn hợp lệ theo từng bước tất định để dẫn đến kết luận Q.'
+    answer: '**Trả lời trực diện:**
+
+      **Chứng minh trực tiếp** cho mệnh đề `P -> Q` đi theo đường thẳng từ **giả thiết `P` đúng**, mở rộng các khái
+      niệm theo **định nghĩa hình thức**, áp dụng các tiên đề và quy tắc suy diễn hợp lệ qua từng bước trung gian
+      để rút ra trực tiếp **kết luận `Q`**.
+
+
+      **Khung 3 bước chứng minh trực tiếp chuẩn mực:**
+
+      - **1. Giả sử `P` đúng với phần tử bất kỳ (Arbitrary element):** Nếu khẳng định là `∀x, P(x) -> Q(x)`, chọn
+      một $x$ tùy ý thỏa $P(x)$ (không được chọn ví dụ số cụ thể!).
+
+      - **2. Triển khai định nghĩa:** Thay các thuật ngữ như "chia hết", "số lẻ", "hàm đơn ánh" bằng công thức đại
+      số tường minh.
+
+      - **3. Biến đổi đại số / logic tiến tới `Q`:** Chỉ dùng bước suy diễn đúng trên mọi trường hợp để thu được
+      dạng định nghĩa của `Q(x)`.
+
+
+      **Ví dụ minh họa (Chứng minh tổng hai số lẻ là một số chẵn):**
+
+      - Giả sử `a, b` là hai số nguyên lẻ bất kỳ $\implies$ theo định nghĩa tồn tại `k, m ∈ Z` sao cho `a = 2k +
+      1` và `b = 2m + 1`.
+
+      - Khi đó `a + b = (2k + 1) + (2m + 1) = 2(k + m + 1)`.
+
+      - Đặt `t = k + m + 1 ∈ Z`, ta có `a + b = 2t` $\implies$ theo định nghĩa, `a + b` là số chẵn.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy hay gặp:** *"Chứng minh bằng ví dụ"* — thử với `3 + 5 = 8` và `7 + 9 = 16` chỉ giúp kiểm tra trực
+      giác chứ **không phải chứng minh**; và không bao giờ được giả sử ngầm kết luận `Q` đúng ngay trong lúc đang
+      biến đổi!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - proof-methods-002
+      - proof-methods-001
+      - models-and-practice-013
+  - index: 1
+    question: Khi nghi ngờ một khẳng định đúng với mọi đầu vào, bạn sẽ xây dựng phản ví dụ như thế nào?
+    knowledge: Nguyên tắc bác bỏ khẳng định phổ quát `forall x, P(x)` bằng đúng một trường hợp cụ thể thỏa mãn tiền
+      điều kiện nhưng làm kết luận sai (counterexample — phản ví dụ), ưu tiên tìm ở các trường hợp biên.
+    answer: '**Trả lời trực diện:**
+
+      Theo quy tắc phủ định lượng từ `!(∀x, P(x) -> Q(x))` $\equiv$ `∃x, P(x) && !Q(x)`, để bác bỏ một khẳng định
+      phổ quát ta chỉ cần tìm **đúng một phản ví dụ cụ thể** thỏa mãn **đầy đủ tiền điều kiện $P(x)$** nhưng làm
+      **kết luận $Q(x)$ sai** — và nơi dễ tìm thấy phản ví dụ nhất chính là các **giá trị biên**.
+
+
+      **Chiến lược săn phản ví dụ nhanh (theo thứ tự ưu tiên):**
+
+      - **1. Biên nhỏ nhất / đặc biệt:** `0`, `1`, `-1`, tập rỗng `[]`, chuỗi rỗng `""`, cây 1 nút.
+
+      - **2. Biên trùng lặp & đối xứng:** Mảng toàn phần tử bằng nhau `[5, 5, 5]`, đồ thị có cạnh trọng số `0` hoặc
+      `âm`, `a == b`.
+
+      - **3. Biên cực đại / tràn kiểu:** `Integer.MIN_VALUE`, `Double.NaN`, đồ thị không liên thông hoặc có chu
+      trình.
+
+      - **4. Thử thuật toán tham lam với cấu trúc bất đối xứng:** Ví dụ bài toán đổi tiền với bộ mệnh giá `[1, 3,
+      4]` cho tổng `6` (tham lam chọn `4 + 1 + 1 = 3` xu, tối ưu là `3 + 3 = 2` xu).
+
+
+      **Ví dụ minh họa (Bác bỏ *"Với mọi số nguyên `n`, `n^2 >= n`"* hay *"Với mọi `a, b > 0`, thuật toán tham lam
+      chọn lớn nhất luôn tối ưu"*):**
+
+      - Bác bỏ khẳng định *"Với mọi `x ∈ R`, `x^2 >= x`"*: chọn **`x = 0.5`** (thỏa `0.5 ∈ R`), nhưng `0.5^2 = 0.25
+      < 0.5` $\implies$ Khẳng định sai!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy sai tiền điều kiện:** Phản ví dụ *bắt buộc* phải thỏa mãn mọi giả thiết đầu vào của khẳng định. Nếu
+      phát biểu nói *"Mọi mảng đã sắp xếp đều tìm kiếm nhị phân được"* mà bạn đưa mảng **chưa sắp xếp** ra làm phản
+      ví dụ thì phản ví dụ đó không hợp lệ!
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - mathematical-language-008
+      - mathematical-language-009
+      - predicate-logic-005
+      - predicate-logic-003
+      - predicate-logic-009
+      - proof-methods-010
+      - models-and-practice-003
+      - models-and-practice-012
+      - models-and-practice-013
+  - index: 2
+    question: Bạn sẽ nhận biết tình huống phù hợp để chứng minh bằng phản chứng thay vì chứng minh trực tiếp ra
+      sao?
+    knowledge: 'Cơ chế chứng minh bằng phản chứng (proof by contradiction): giả sử mệnh đề cần chứng minh là sai
+      (`P` đúng và `not Q` đúng), suy diễn logic để thu được một mâu thuẫn với giả thiết hoặc chân lý đã biết —
+      hữu ích cho tính vô hạn, tính duy nhất hoặc khẳng định phủ định.'
+    answer: '**Trả lời trực diện:**
+
+      Ta chọn **chứng minh bằng phản chứng (Proof by Contradiction)** khi bài toán khẳng định **tính không tồn tại
+      ("không có...")**, **tính vô hạn**, **tính duy nhất**, hoặc khi giả sử phủ định (`P && !Q`) cung cấp một **đối
+      tượng/phương trình cụ thể** để khai thác dễ dàng hơn hẳn việc đi xuôi từ `P`.
+
+
+      **Bốn tình huống "tín hiệu vàng" nên dùng phản chứng:**
+
+      - **1. Chứng minh không tồn tại / tính vô tỷ:** Ví dụ *"$\sqrt{2}$ không phải số hữu tỷ"* (giả sử là phân
+      số tối giản $a/b$ để dẫn tới $a, b$ cùng chẵn — mâu thuẫn!).
+
+      - **2. Chứng minh tính vô hạn:** Ví dụ *"Tập số nguyên tố là vô hạn"* (giả sử hữu hạn $p_1 \dots p_k$, xét
+      $N = p_1 \dots p_k + 1$).
+
+      - **3. Chứng minh tính tối ưu của thuật toán tham lam (Exchange Argument):** Giả sử tồn tại một nghiệm tối
+      ưu khác tốt hơn kết quả tham lam $\implies$ hoán đổi phần tử đầu tiên khác biệt để tạo mâu thuẫn với giả định
+      tối ưu.
+
+      - **4. Chứng minh bài toán bất khả thi (Halting Problem, ngưỡng dưới sắp xếp).**
+
+
+      **Ví dụ minh họa (Chứng minh tính duy nhất phần tử đơn vị `0` của phép cộng):**
+
+      Giả sử tồn tại hai phần tử đơn vị khác nhau $e_1 \ne e_2$ sao cho $x + e_1 = x$ và $x + e_2 = x$ với mọi $x$.
+
+      Khi đó $e_1 = e_1 + e_2 = e_2$ $\implies$ Mâu thuẫn với $e_1 \ne e_2$! Suy ra phần tử đơn vị là duy nhất.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Không lạm dụng phản chứng cho những bài chứng minh trực tiếp đơn giản được (làm bài dài dòng hơn), và luôn
+      chỉ rõ **hai vế mâu thuẫn `R && !R` nằm ở đâu** để tránh chứng minh vòng tròn.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - proof-methods-004
+      - models-and-practice-013
+  - index: 3
+    question: Bạn sẽ phân biệt chứng minh phản đảo và chứng minh phản chứng về giả định và kết luận như thế nào?
+    knowledge: Sự khác nhau giữa phản đảo (giả sử `not Q` để suy ra trực tiếp `not P`, không tạo mâu thuẫn tùy ý)
+      và phản chứng (giả sử cả `P` và `not Q` để suy ra bất kỳ điều vô lý `R and not R` nào).
+    answer: '**Trả lời trực diện:**
+
+      Với mệnh đề `P -> Q`, **chứng minh phản đảo** chỉ giả sử **`!Q` đúng** và suy diễn thẳng tới đích cố định
+      **`!P` đúng**; trong khi **chứng minh phản chứng** giả sử **đồng thời cả `P` đúng và `!Q` đúng**, rồi suy
+      diễn tới **bất kỳ một mâu thuẫn `R && !R` nào** (không nhất thiết phải là `!P`).
+
+
+      **Bảng so sánh cấu trúc suy luận:**
+
+
+      | Tiêu chí | Chứng minh Phản đảo (Contrapositive) | Chứng minh Phản chứng (Contradiction) |
+
+      |---|---|---|
+
+      | Giả định ban đầu | Chỉ giả sử `!Q` | Giả sử **cả `P` và `!Q`** |
+
+      | Đích cần đạt | Chứng minh chính xác `!P` | Tìm ra **bất kỳ mâu thuẫn nào** (`1 == 0`, vượt biên, khác tối
+      giản...) |
+
+      | Áp dụng được cho phát biểu không có dạng `P -> Q`? | Không (cần dạng kéo theo) | **Có** (áp dụng cho mọi
+      mệnh đề đơn `Q`, như "$\sqrt{2}$ vô tỷ") |
+
+      | Tính trực quan | Thường sạch và mang tính xây dựng hơn nếu `P -> Q` rõ | Linh hoạt hơn khi cần nhiều ràng
+      buộc kết hợp để ép ra vô lý |
+
+
+      **Ví dụ minh họa (Cùng bài toán: *"Nếu $n^2$ lẻ thì $n$ lẻ"*):**
+
+      - **Phản đảo:** Giả sử $n$ chẵn (`!Q`, $n = 2k$) $\implies n^2 = 4k^2 = 2(2k^2)$ chẵn (`!P`). Đích rõ ràng!
+
+      - **Phản chứng:** Giả sử $n^2$ lẻ (`P`) VÀ $n$ chẵn (`!Q`, $n = 2k$) $\implies n^2 = 4k^2$ là số chẵn $\implies$
+      vừa lẻ vừa chẵn (mâu thuẫn!).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Khi làm bài/phỏng vấn, nếu bạn bắt đầu bằng *"Giả sử `P` và `!Q`"* nhưng cuối cùng chỉ dùng mỗi `!Q` để
+      suy ra `!P` rồi kết luận *"mâu thuẫn với `P`"* — thực chất bạn vừa viết một chứng minh **phản đảo** bọc vỏ
+      phản chứng; viết thẳng theo phản đảo sẽ gọn và sáng rõ hơn.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - propositional-logic-008
+      - proof-methods-003
+      - proof-methods-004
+      - models-and-practice-013
+  - index: 4
+    question: Bạn sẽ xác định trường hợp cơ sở và giả thiết quy nạp khi chứng minh một tính chất của dãy số ra sao?
+    knowledge: 'Hai bước cốt lõi của quy nạp toán học yếu (weak induction): kiểm tra bước cơ sở (base case tại giá
+      trị khởi đầu `n_0`) và chứng minh bước quy nạp (`P(k) -> P(k + 1)` dựa trên giả thiết quy nạp ở bước k).'
+    answer: "**Trả lời trực diện:**\nĐể chứng minh tính chất $P(n)$ đúng với mọi $n \\ge n_0$ bằng **quy nạp yếu\
+      \ (weak induction)**, ta chọn **trường hợp cơ sở (base case)** ngay tại giá trị khởi đầu nhỏ nhất $n_0$ nơi\
+      \ tính chất bắt đầu có nghĩa, rồi đặt **giả thiết quy nạp** $P(k)$ đúng tại một $k \\ge n_0$ bất kỳ để chứng\
+      \ minh $P(k + 1)$ cũng đúng.\n\n**Hai bước bắt buộc như hiệu ứng domino:**\n- **1. Bước cơ sở (Base Case):**\
+      \ Chứng minh trực tiếp $P(n_0)$ đúng (ví dụ $n_0 = 0$ hoặc $n_0 = 1$, không chọn nhầm điểm khởi đầu!). Nếu\
+      \ bước cơ sở sai, toàn bộ phép quy nạp sụp đổ dù bước chuyển tiếp đúng!\n- **2. Bước quy nạp (Inductive Step):**\
+      \ Giả sử $P(k)$ đúng với một $k \\ge n_0$ tùy ý (đây là *Inductive Hypothesis*, KHÔNG phải giả sử đúng với\
+      \ mọi $n$!), biến đổi biểu thức cho $k + 1$ sao cho xuất hiện cụm $P(k)$ để thay thế bằng giả thiết quy nạp.\n\
+      \n**Ví dụ minh họa (Chứng minh tổng cấp số nhân $S(n) = \\sum_{i=0}^{n} 2^i = 2^{n+1} - 1$ với mọi $n \\ge\
+      \ 0$):**\n- **Base case ($n = 0$):** Vế trái $= 2^0 = 1$; Vế phải $= 2^{0+1} - 1 = 1$ $\\implies$ Đúng.\n\
+      - **Inductive step:** Giả sử đúng ở $k \\ge 0$: $\\sum_{i=0}^{k} 2^i = 2^{k+1} - 1$.\n  Với $k + 1$: $\\sum_{i=0}^{k+1}\
+      \ 2^i = \\left(\\sum_{i=0}^{k} 2^i\\right) + 2^{k+1} = (2^{k+1} - 1) + 2^{k+1} = 2 \\cdot 2^{k+1} - 1 = 2^{(k+1)+1}\
+      \ - 1$ $\\implies$ Đúng!\n\n**Lưu ý thực tế & Bẫy phỏng vấn:**\n- **Bẫy domino đứt quãng (nghịch lý \"mọi\
+      \ con ngựa cùng màu\"):** Khi chứng minh $P(k) \\to P(k+1)$, luôn kiểm tra xem phép lập luận đó có **thực\
+      \ sự hoạt động tại ngay bước chuyển đầu tiên $n_0 \\to n_0 + 1$** (như từ `k = 1` sang `k = 2`) hay lại ngầm\
+      \ đòi hỏi $k \\ge 2$! Nếu đòi hỏi $k \\ge 2$, bắt buộc phải kiểm tra thêm base case tại $n = 2$.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - proof-methods-001
+      - proof-methods-012
+      - induction-and-invariants-001
+      - induction-and-invariants-002
+      - induction-and-invariants-012
+      - sequences-and-sums-001
+      - sequences-and-sums-002
+      - sequences-and-sums-012
+      - recursion-and-recurrences-004
+      - models-and-practice-004
+  - index: 5
+    question: Khi chứng minh thuật toán đệ quy, bạn sẽ quyết định lúc nào cần quy nạp mạnh bằng cách nào?
+    knowledge: Phân biệt quy nạp yếu (chỉ giả sử đúng ở `k` để chứng minh `k + 1`) với quy nạp mạnh (strong induction
+      — giả sử đúng với mọi bài toán con có kích thước từ `n_0` đến `k`), cần thiết khi bước đệ quy gọi về nhiều
+      cỡ con nhỏ hơn bất kỳ như `n/2` hay `k - 2`.
+    answer: '**Trả lời trực diện:**
+
+      Ta chọn **quy nạp mạnh (Strong Induction)** bất cứ khi nào bước chuyển sang cỡ $n$ không chỉ phụ thuộc duy
+      nhất vào $n - 1$, mà phụ thuộc vào **một hay nhiều bài toán con có kích thước nhỏ hơn tùy ý** (như $n/2$ trong
+      Merge Sort/Binary Search, $n - 2$ trong Fibonacci, hay mọi cây con bất kỳ trong cây nhị phân).
+
+
+      **Bảng so sánh Quy nạp yếu vs Quy nạp mạnh:**
+
+
+      | Tiêu chí | Quy nạp yếu (Weak Induction) | Quy nạp mạnh (Strong Induction) |
+
+      |---|---|---|
+
+      | Giả thiết quy nạp | Chỉ giả sử đúng tại **đúng 1 điểm $k$** | Giả sử đúng cho **mọi $m$ thỏa $n_0 \le m
+      \le k$** |
+
+      | Cấu trúc thuật toán khớp | Vòng lặp tuyến tính bước `+1`, đệ quy `f(n - 1)` | Chia để trị `f(n/2)`, quy
+      hoạch động `f(n-1), f(n-2)`, duyệt cây/đồ thị |
+
+      | Số lượng Base Case | Thường 1 giá trị ($n_0$) | Có thể cần **nhiều base case** (ví dụ cả $n=0$ và $n=1$
+      cho `f(n-2)`) |
+
+
+      **Ví dụ minh họa (Chứng minh Merge Sort sắp xếp đúng mảng độ dài $n \ge 1$):**
+
+      - **Base case ($n = 1$):** Mảng 1 phần tử hiển nhiên đã có thứ tự.
+
+      - **Strong induction step:** Giả sử Merge Sort đúng với **mọi** mảng kích thước $1 \le m < n$. Với mảng cỡ
+      $n \ge 2$, hai nửa có kích thước $\lfloor n/2 \rfloor < n$ và $\lceil n/2 \rceil < n$ đều thỏa giả thiết quy
+      nạp nên được sắp đúng; cộng với tính đúng của hàm `merge` $\implies$ toàn mảng cỡ $n$ được sắp đúng. (Quy
+      nạp yếu không làm được bước này vì $\lfloor n/2 \rfloor$ không bằng $n - 1$!).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Lưu ý quan trọng cho đệ quy trên cấu trúc dữ liệu (Structural Induction trên cây/danh sách): luôn phải kiểm
+      tra bước chia nhỏ **chắc chắn giảm kích thước nghiêm ngặt** (ví dụ chia mảng $n = 2$ thành $\lfloor 2/2 \rfloor
+      = 1$ và $1$, không bao giờ tạo ra bài toán con cỡ vẫn bằng $n$!).
+
+      '
+    readmeRelated:
+      anchorList:
+      - induction-and-invariants-003
+      - induction-and-invariants-005
+      - induction-and-invariants-006
+      - sequences-and-sums-012
+      - recursion-and-recurrences-001
+      - recursion-and-recurrences-004
+      - models-and-practice-004
+  - index: 6
+    question: Bạn sẽ thiết lập bất biến vòng lặp để chứng minh tính đúng của một thuật toán duyệt dữ liệu như thế
+      nào?
+    knowledge: 'Ba tính chất cần chứng minh cho bất biến vòng lặp (loop invariant): khởi tạo đúng trước lần lặp
+      đầu tiên (initialization), bảo toàn qua mỗi bước lặp (maintenance) và suy ra kết quả mong muốn khi kết thúc
+      (termination).'
+    answer: '**Trả lời trực diện:**
+
+      **Bất biến vòng lặp (Loop Invariant)** là một mệnh đề trạng thái luôn đúng ngay trước mỗi lần kiểm tra điều
+      kiện lặp; để thiết lập và chứng minh tính đúng của vòng lặp duyệt dữ liệu, ta phát biểu bất biến nối giữa
+      **vùng đã duyệt** và **biến kết quả**, rồi chứng minh đủ 3 pha theo quy nạp: **Khởi tạo (Initialization)**,
+      **Bảo toàn (Maintenance)** và **Kết thúc (Termination)**.
+
+
+      **Vai trò của 3 pha chứng minh Loop Invariant:**
+
+      - **1. Initialization:** Đúng ngay trước lượt lặp đầu tiên (lúc vùng đã duyệt thường rỗng hoặc gồm phần tử
+      đầu `a[0]`).
+
+      - **2. Maintenance:** Giả sử bất biến đúng và điều kiện lặp còn thỏa ở đầu một lượt; chứng minh sau khi chạy
+      hết thân lặp (và bước cập nhật chỉ số), bất biến vẫn đúng cho lượt tiếp theo.
+
+      - **3. Termination:** Khi điều kiện lặp trở thành `false`, kết hợp **bất biến + phủ định điều kiện lặp** để
+      rút ra đúng hậu điều kiện bài toán mong muốn.
+
+
+      **Ví dụ minh họa (Thuật toán Insertion Sort tại vòng ngoài `i = 1 .. n - 1`):**
+
+      - **Invariant:** Tại đầu mỗi bước lặp `i`, đoạn con `a[0..i-1]` gồm đúng các phần tử ban đầu của `a[0..i-1]`
+      nhưng đã được sắp xếp tăng dần.
+
+      - **Init (`i = 1`):** `a[0..0]` chỉ có 1 phần tử nên đã sắp xếp.
+
+      - **Maint:** Vòng trong chèn `a[i]` vào đúng chỗ trong `a[0..i-1]` làm `a[0..i]` giữ nguyên tập phần tử và
+      có thứ tự tăng dần; `i++` giữ invariant cho lượt mới.
+
+      - **Term (`i == n`):** Đoạn `a[0..n-1]` (toàn bộ mảng) đã được sắp xếp!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Phát biểu bất biến quá yếu (ví dụ chỉ nói *"biến `sum >= 0`"*) sẽ không đủ để suy ra kết quả ở bước Termination;
+      phát biểu phải đủ chặt để khi `i == n` thì bất biến tự động thu gọn thành đúng kết quả mong muốn.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-008
+      - propositional-logic-012
+      - proof-methods-001
+      - proof-methods-002
+      - proof-methods-011
+      - proof-methods-013
+      - induction-and-invariants-008
+      - induction-and-invariants-009
+      - models-and-practice-003
+      - models-and-practice-004
+      - models-and-practice-013
+  - index: 7
+    question: Bạn sẽ kết hợp bất biến vòng lặp với điều kiện kết thúc để chứng minh tính đúng hoàn toàn ra sao?
+    knowledge: Phân biệt tính đúng từng phần (partial correctness — nếu dừng thì kết quả đúng nhờ bất biến) và tính
+      đúng toàn phần (total correctness — kết hợp thêm chứng minh vòng lặp chắc chắn dừng bằng điều kiện kết thúc).
+    answer: '**Trả lời trực diện:**
+
+      Bản thân 3 bước Loop Invariant cơ bản mới chỉ cho ta **Tính đúng từng phần (Partial Correctness)**: *"nếu
+      vòng lặp dừng thì kết quả đúng"*; để nâng cấp thành **Tính đúng toàn phần (Total Correctness)**, ta phải kết
+      hợp bất biến đó với một **chứng minh kết thúc** khẳng định điều kiện dừng chắc chắn đạt được sau hữu hạn bước.
+
+
+      **Công thức ghép nối để đạt Total Correctness:**
+
+      - **Phần 1 (Partial Correctness):** Dùng bất biến $I$ chứng minh: `{I ∧ B} body {I}`, và khi thoát vòng lặp
+      thì `I ∧ ¬B => Q` (hậu điều kiện đúng).
+
+      - **Phần 2 (Termination):** Chỉ ra vòng lặp không thể quay vô hạn — mọi đường đi qua `body` đều đẩy trạng
+      thái tiến gần tới `¬B` trong hữu hạn bước.
+
+
+      **Ví dụ minh họa (Tìm kiếm nhị phân trên đoạn đóng `[left, right]`):**
+
+      ```text
+
+      Invariant I: Nếu target có trong mảng, nó nằm trong đoạn a[left..right].
+
+      Điều kiện lặp B: left <= right (thoát khi left > right).
+
+      - Nếu tìm thấy a[mid] == target -> trả mid đúng.
+
+      - Nếu kết thúc vòng lặp (¬B tức left > right): đoạn a[left..right] rỗng + Invariant I => target chắc chắn
+      không có trong mảng -> trả -1 đúng!
+
+      - Kết thúc chắc chắn: vì mỗi bước (nếu chưa return) đều gán left = mid + 1 hoặc right = mid - 1, làm độ dài
+      (right - left + 1) giảm ít nhất một nửa và luôn >= 0.
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Lỗi hay gặp trong chứng minh vòng lặp là quên kiểm tra xem **`I ∧ ¬B` có thực sự suy ra được `Q` không**
+      (ví dụ quên mất trường hợp mảng rỗng khiến `B` sai ngay từ đầu làm kết quả trả về vô nghĩa) hoặc quên chứng
+      minh nhánh `continue` vẫn tiến tới `¬B`.
+
+      '
+    readmeRelated:
+      anchorList:
+      - propositional-logic-012
+      - proof-methods-001
+      - proof-methods-013
+      - induction-and-invariants-009
+      - induction-and-invariants-010
+      - induction-and-invariants-011
+      - functions-012
+      - models-and-practice-003
+      - models-and-practice-004
+  - index: 8
+    question: Bạn sẽ lựa chọn đại lượng giảm dần nào để chứng minh một thuật toán đệ quy hoặc vòng lặp chắc chắn
+      dừng?
+    knowledge: 'Khái niệm hàm biến thể / đại lượng giảm dần (loop variant / termination function): ánh xạ trạng
+      thái chương trình sang tập có thứ tự tốt (như số nguyên không âm) giảm ngặt sau mỗi bước lặp hoặc lời gọi
+      đệ quy, bảo đảm thuật toán không lặp vô hạn.'
+    answer: '**Trả lời trực diện:**
+
+      Để chứng minh vòng lặp hoặc đệ quy chắc chắn dừng, ta chọn một **hàm biến thể (Loop Variant / Ranking Function)**
+      ánh xạ trạng thái hiện tại thành **một số nguyên không âm** (hoặc một bộ số theo thứ tự từ điển) sao cho sau
+      **mỗi bước lặp hoặc lời gọi đệ quy, giá trị hàm giảm nghiêm ngặt ít nhất 1 đơn vị**; theo nguyên lý sắp thứ
+      tự tốt (Well-Ordering Principle), nó không thể giảm mãi nên thuật toán buộc phải dừng.
+
+
+      **Bảng gợi ý chọn đại lượng giảm dần cho các bài toán điển hình:**
+
+
+      | Loại thuật toán | Đại lượng giảm dần $V$ (số nguyên $\ge 0$) | Lý do giảm ngặt mỗi bước |
+
+      |---|---|---|
+
+      | Duyệt chỉ số tăng dần `i < n` | `V = n - i` | Mỗi bước `i++` làm `V` giảm đi `1` |
+
+      | Hai con trỏ / Binary Search | `V = right - left + 1` | `left` tăng $\ge 1$ hoặc `right` giảm $\ge 1$ |
+
+      | Thuật toán Euclid `gcd(a, b)` | `V = b` (với `b >= 0`) | Phép gán `b_new = a % b` luôn thỏa `0 <= a % b
+      < b` |
+
+      | Duyệt đồ thị hữu hạn (BFS/DFS) | `V = số đỉnh chưa đánh dấu visited` | Mỗi lần mở đỉnh mới giảm số đỉnh
+      chưa thăm đi `1` |
+
+
+      **Ví dụ minh họa (Bẫy Variant KHÔNG giảm nghiêm ngặt):**
+
+      - Với hai số thực `while (x > 0) x = x / 2.0;`: về toán học lý tưởng, tập số thực dương $\mathbb{R}_{>0}$
+      **không có tính sắp thứ tự tốt** nên chia đôi mãi không bao giờ chạm `0`! Phải đổi điều kiện dừng sang `x
+      > EPS` (lúc này lấy `V = ceil(log2(x / EPS))` là số nguyên không âm giảm đi 1 mỗi bước).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Hai điều kiện sống còn của hàm biến thể: **(1) Bị chặn dưới** (phải là số nguyên không âm, tức không thể
+      âm vô hạn) và **(2) Giảm nghiêm ngặt trên MỌI nhánh** (nếu tồn tại một nhánh giữ nguyên `V` bằng `0` thay
+      đổi, vòng lặp có thể kẹt vô hạn tại nhánh đó!).
+
+      '
+    readmeRelated:
+      anchorList:
+      - proof-methods-001
+      - induction-and-invariants-004
+      - induction-and-invariants-007
+      - induction-and-invariants-010
+      - orders-and-lattices-002
+      - recursion-and-recurrences-001
+      - models-and-practice-003
+      - models-and-practice-004
+- groupID: 5
+  groupName: Hệ thức truy hồi và phân tích tăng trưởng thuật toán
+  questions:
+  - index: 0
+    question: Bạn sẽ thiết lập hệ thức truy hồi cho số phép toán của một thuật toán chia để trị như thế nào?
+    knowledge: Cách mô hình hóa chi phí thuật toán chia để trị thành hệ thức truy hồi `T(n) = a * T(n/b) + f(n)`
+      dựa trên số bài toán con `a`, tỷ lệ thu nhỏ kích thước `b` và chi phí chia-trộn `f(n)` ở mỗi tầng.
+    answer: '**Trả lời trực diện:**
+
+      Để lập hệ thức truy hồi cho thuật toán chia để trị (Divide and Conquer), ta đếm ba thành phần: **(1) số bài
+      toán con gọi đệ quy `a`**, **(2) hệ số thu nhỏ kích thước mỗi bài toán con `b`**, và **(3) chi phí tách/gộp
+      ngoài đệ quy `f(n)`** tại mỗi tầng, rồi ghép thành `T(n) = a * T(n/b) + f(n)` kèm điều kiện cơ sở `T(1) =
+      Theta(1)`.
+
+
+      **Bảng mô hình hóa một số thuật toán chia để trị kinh điển:**
+
+
+      | Thuật toán | `a` (số nhánh đệ quy) | `b` (tỷ lệ chia) | `f(n)` (chia & trộn) | Hệ thức & Nghiệm |
+
+      |---|---|---|---|---|
+
+      | **Binary Search** | `1` (chỉ đi nửa trái hoặc phải) | `2` | `O(1)` | `T(n) = T(n/2) + O(1) -> O(log n)`
+      |
+
+      | **Merge Sort** | `2` | `2` | `O(n)` (hàm `merge`) | `T(n) = 2T(n/2) + O(n) -> O(n log n)` |
+
+      | **Nhân số lớn Karatsuba** | `3` (rút từ 4 phép nhân con) | `2` | `O(n)` | `T(n) = 3T(n/2) + O(n) -> O(n^{1.585})`
+      |
+
+      | **Duyệt toàn bộ cây nhị phân** | `2` | `2` (nếu cân bằng) | `O(1)` | `T(n) = 2T(n/2) + O(1) -> O(n)` |
+
+
+      **Ví dụ minh họa (Lập hệ thức cho bài toán tìm Max bằng chia đôi):**
+
+      - Chia mảng cỡ `n` thành 2 nửa cỡ `n/2` (`a = 2, b = 2`), sau đó tốn 1 phép `Math.max(leftMax, rightMax)`
+      (`f(n) = O(1)`).
+
+      - Hệ thức: `T(n) = 2T(n/2) + c`, giải ra `T(n) = Theta(n)` (bằng với duyệt tuyến tính, không nhanh hơn!).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy đệ quy chia không đều (`T(n) = T(n-1) + T(1) + f(n)`):** Master Theorem chuẩn `aT(n/b) + f(n)` chỉ
+      áp dụng khi `b > 1` cố định; với Quicksort worst-case chia `0` và `n - 1`, hệ thức là `T(n) = T(n-1) + O(n)
+      -> O(n^2)` (phải giải bằng cây đệ quy hoặc phép cộng dồn).
+
+      '
+    readmeRelated:
+      anchorList:
+      - sequences-and-sums-002
+      - sequences-and-sums-004
+      - recursion-and-recurrences-003
+      - recursion-and-recurrences-010
+      - models-and-practice-006
+  - index: 1
+    question: Khi giải một hệ thức truy hồi, bạn sẽ kiểm tra nghiệm dự đoán bằng phép thế hay quy nạp ra sao?
+    knowledge: Phương pháp đoán nghiệm và kiểm chứng bằng quy nạp toán học (substitution method — giả sử `T(k) <=
+      c * g(k)` với mọi `k < n` và xác định hằng số `c`, `n_0` để bảo toàn bất đẳng thức) cùng việc kiểm tra điều
+      kiện biên hoặc trừ bậc thấp khi cần.
+    answer: '**Trả lời trực diện:**
+
+      Theo **phương pháp thế (Substitution Method)**, ta đoán trước dạng cận trên `T(n) <= c * g(n)`, dùng **quy
+      nạp mạnh** giả sử bất đẳng thức đúng với mọi cỡ nhỏ hơn (`k < n`), thay trực tiếp vào vế phải của hệ thức
+      truy hồi và chứng minh tồn tại một hằng số `c > 0` cố định (cùng `n_0`) sao cho bất đẳng thức vẫn giữ nguyên
+      cho `n`.
+
+
+      **Quy trình 3 bước kiểm chứng nghiệm dự đoán:**
+
+      - **1. Đoán dạng hàm mục tiêu `g(n)`** (qua cây đệ quy hoặc Master Theorem).
+
+      - **2. Thay giả thiết quy nạp vào bước `n`:** Chứng minh `a * c * g(n/b) + f(n) <= c * g(n)` bằng cách chỉ
+      ra phần dư âm hoặc được hấp thụ bởi hằng số `c` đủ lớn.
+
+      - **3. Kiểm tra điều kiện cơ sở:** Chọn `c` đủ lớn để bất đẳng thức cũng đúng cho mọi trường hợp nhỏ trước
+      `n_0`.
+
+
+      **Ví dụ minh họa (Chứng minh `T(n) = 2T(floor(n/2)) + n` là `O(n log n)`):**
+
+      - Giả sử `T(k) <= c * k * log2(k)` với mọi `k < n` (cần `n >= 2` để `log2` dương).
+
+      - Thay vào: `T(n) <= 2 * c * (n/2) * log2(n/2) + n = c*n*(log2(n) - 1) + n = c*n*log2(n) - (c - 1)*n`.
+
+      - Chỉ cần chọn **`c >= 1`**, phần `-(c - 1)n <= 0`, suy ra ngay `T(n) <= c * n * log2(n)`!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy kinh điển ("Hằng số `c` bị lố bởi số hạng bậc thấp"):** Với `T(n) = T(n/2) + T(n/2) + 1` muốn chứng
+      minh `T(n) <= c*n`, thay vào ra `c*n + 1`, **KHÔNG suy ra được `<= c*n`**! Mẹo toán học chuẩn là **trừ đi
+      một hạng tử bậc thấp** trong giả thiết quy nạp: đoán `T(n) <= c*n - d`, khi đó thay vào sẽ ra `(c*n/2 - d)
+      + (c*n/2 - d) + 1 = c*n - d - (d - 1) <= c*n - d` với `d >= 1`!
+
+      '
+    readmeRelated:
+      anchorList:
+      - induction-and-invariants-003
+      - induction-and-invariants-012
+      - sequences-and-sums-002
+      - sequences-and-sums-012
+      - recursion-and-recurrences-003
+      - recursion-and-recurrences-004
+      - recursion-and-recurrences-011
+      - models-and-practice-006
+  - index: 2
+    question: Bạn sẽ diễn giải ký hiệu O lớn, Omega lớn và Theta lớn theo đúng vai trò cận tăng trưởng như thế nào?
+    knowledge: 'Định nghĩa hình thức các ký hiệu tiệm cận: `O(g(n))` là cận trên tiệm cận, `Omega(g(n))` là cận
+      dưới tiệm cận và `Theta(g(n))` là cận chặt hai phía tồn tại hằng số dương `c_1, c_2` với mọi `n >= n_0`.'
+    answer: '**Trả lời trực diện:**
+
+      Ba ký hiệu tiệm cận mô tả **tốc độ tăng trưởng khi `n -> ∞`** (bỏ qua hằng số nhân và các số hạng bậc thấp):
+      **`O(g(n))`** là **cận trên** ("tăng không nhanh hơn"), **`Ω(g(n))`** là **cận dưới** ("tăng ít nhất bằng"),
+      và **`Θ(g(n))`** là **cận chặt hai phía** ("tăng cùng tốc độ với `g(n)`").
+
+
+      **Bảng định nghĩa hình thức (với mọi $n \ge n_0$):**
+
+
+      | Ký hiệu | Định nghĩa bất đẳng thức | Ý nghĩa trực giác | Ví dụ với `f(n) = 3n^2 + 10n` |
+
+      |---|---|---|---|
+
+      | `f(n) = O(g(n))` | `∃c > 0, n_0: 0 <= f(n) <= c * g(n)` | Cận trên (như `<=`) | `O(n^2)` và thậm chí `O(n^3)`
+      đều đúng |
+
+      | `f(n) = Ω(g(n))` | `∃c > 0, n_0: 0 <= c * g(n) <= f(n)` | Cận dưới (như `>=`) | `Ω(n^2)` và `Ω(n)` đều đúng
+      |
+
+      | `f(n) = Θ(g(n))` | `∃c1, c2 > 0, n_0: c1*g(n) <= f(n) <= c2*g(n)` | Cận chặt hai phía (như `==`) | **`Θ(n^2)`**
+      (chỉ `n^2`, không phải `n` hay `n^3`) |
+
+
+      **Ví dụ minh họa (Cách dùng chuẩn khi phân tích):**
+
+      - *"Hàm sắp xếp trộn có thời gian chạy `Θ(n log n)` trong mọi trường hợp."*
+
+      - *"Mọi thuật toán sắp xếp dựa trên so sánh có cận dưới `Ω(n log n)` ở trường hợp tệ nhất."*
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy phỏng vấn kinh điển:** Đồng nhất `O(...)` với **Worst-case** và `Ω(...)` với **Best-case**! Đây là
+      nhầm lẫn sai hoàn toàn: `O`, `Ω`, `Θ` là **ký hiệu toán học so sánh hàm** (có thể viết cận trên `O`, cận dưới
+      `Ω`, cận chặt `Θ` cho *riêng* worst-case, *riêng* best-case, hoặc *riêng* average-case — ví dụ Quicksort có
+      worst-case là `Θ(n^2)` và best-case là `Θ(n log n)`!).
+
+      '
+    readmeRelated:
+      anchorList:
+      - sequences-and-sums-006
+      - sequences-and-sums-011
+      - function-growth-004
+      - function-growth-005
+      - function-growth-006
+      - function-growth-011
+      - recursion-and-recurrences-011
+  - index: 3
+    question: Bạn sẽ phân biệt cận trên tệ nhất, hành vi trung bình và một phép đo thời gian thực nghiệm ra sao?
+    knowledge: Phân biệt góc nhìn phân tích (trường hợp tệ nhất `worst-case`, kỳ vọng trung bình `average-case`
+      phụ thuộc phân bố đầu vào) với đo thời gian thực nghiệm (benchmark chịu ảnh hưởng phần cứng, cache, trình
+      biên dịch và chỉ phản ánh tập mẫu hữu hạn).
+    answer: '**Trả lời trực diện:**
+
+      **Worst-case** và **Average-case** là hai **mô hình toán học** độc lập phần cứng: Worst-case đo cận trên trên
+      **đầu vào xấu nhất có thể** (cam kết SLA / chống tấn công DoS), Average-case tính **kỳ vọng theo một phân
+      bố đầu vào giả định**; trong khi **đo thời gian thực nghiệm (Benchmark)** đo **thời gian đồng hồ thực tế**
+      trên phần cứng, cache và dữ liệu mẫu cụ thể.
+
+
+      **Bảng so sánh ba góc nhìn:**
+
+
+      | Tiêu chí | Worst-case Analysis | Average-case Analysis | Đo thời gian thực nghiệm (Benchmark) |
+
+      |---|---|---|---|
+
+      | Bản chất | Mô hình toán học (`max` trên mọi input cỡ `n`) | Mô hình xác suất (`E[T(X)]` theo phân bố input)
+      | Thực thi code thật trên CPU/RAM thật |
+
+      | Phụ thuộc phần cứng / JIT / Cache | Không (đếm số phép toán trừu tượng) | Không | **Rất cao** (ảnh hưởng
+      cực mạnh bởi cache locality, GC, compiler) |
+
+      | Điểm mù nếu chỉ dùng một mình | Có thể quá bi quan (như Quicksort $O(n^2)$ hiếm gặp) | Sụp đổ nếu dữ liệu
+      thực tế lệch khỏi giả định phân bố | Chỉ phản ánh phần cứng & mẫu test hữu hạn, dễ che bug biên `n` lớn |
+
+
+      **Ví dụ minh họa (Hash Table):**
+
+      - **Average-case:** Tra cứu `HashMap` mất `O(1)` kỳ vọng khi hàm băm phân bố đều.
+
+      - **Worst-case:** Nếu kẻ tấn công gửi hàng loạt khóa cố ý trùng mã băm (HashDoS), chuỗi liên kết dài `n` khiến
+      tra cứu tụt xuống `O(n)` (hoặc `O(log n)` từ Java 8 nhờ chuyển bucket thành cây đỏ-đen).
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Thực tế kỹ sư giỏi kết hợp cả ba: dùng **Worst-case** để bảo đảm hệ thống không sập trước input độc hại,
+      dùng **Average-case** để chọn thuật toán nhanh đa số tình huống (như Quicksort/HashMap), và dùng **Benchmark
+      (JMH)** để kiểm chứng hằng số ẩn và hiệu ứng cache trên dữ liệu thật.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-005
+      - function-growth-010
+      - function-growth-004
+      - function-growth-011
+      - models-and-practice-001
+  - index: 4
+    question: Bạn sẽ so sánh hai thuật toán có độ phức tạp tuyến tính, n log n và bậc hai khi kích thước đầu vào
+      tăng như thế nào?
+    knowledge: Quy luật tăng trưởng tiệm cận của `O(n)`, `O(n log n)` và `O(n^2)` khi kích thước dữ liệu `n` tăng
+      theo bội số, cùng vai trò của hằng số ẩn khiến thuật toán bậc cao đôi khi vẫn nhanh hơn ở `n` rất nhỏ.
+    answer: '**Trả lời trực diện:**
+
+      Khi kích thước đầu vào `n` tăng lên gấp **10 lần**, thời gian chạy của thuật toán **`O(n)` tăng 10 lần**,
+      **`O(n log n)` tăng hơn 10 lần một chút** (gần như tuyến tính), còn **`O(n^2)` bùng nổ gấp 100 lần**; tuy
+      nhiên ở `n` rất nhỏ, thuật toán `O(n^2)` đơn giản vẫn có thể nhanh hơn nhờ hằng số ẩn nhỏ và thân thiện CPU
+      cache.
+
+
+      **Bảng tốc độ tăng trưởng tham khảo (giả sử $10^8$ phép toán/giây):**
+
+
+      | Kích thước `n` | `n` (Tuyến tính) | `n log2(n)` | `n^2` (Bậc hai) | Hệ số vượt giữa `n^2` và `n` |
+
+      |---|---|---|---|---|
+
+      | `10` | `10` | `~33` | `100` | $10\times$ |
+
+      | `1.000` | `1.000` | `~10.000` | `1.000.000` | $1.000\times$ |
+
+      | `100.000` | `100.000` (~1 ms) | `~1.66 * 10^6` (~16 ms) | **`10^10`** (~100 giây!) | $100.000\times$ |
+
+
+      **Ví dụ minh họa (Vì sao Timsort / Dual-Pivot Quicksort vẫn dùng Insertion Sort $O(n^2)$ ở đáy):**
+
+      Thư viện chuẩn Java/Python dùng thuật toán $O(n \log n)$ để chia nhỏ mảng, nhưng khi mảng con thu nhỏ còn
+      **`n <= 32` hoặc `44` phần tử**, chúng chuyển sang **Insertion Sort ($O(n^2)$)** vì ở quy mô nhỏ, Insertion
+      Sort không tốn chi phí đệ quy/cấp phát mảng phụ và chạy hoàn toàn trong L1 cache cực nhanh!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Lưu ý quy mô dữ liệu khi thiết kế:** Với `n <= 1.000`, `O(n^2)` có thể hoàn tất trong vài mili-giây; nhưng
+      nếu dữ liệu có khả năng tăng lên `n >= 50.000`, thuật toán `O(n^2)` gần như chắc chắn gây timeout dây chuyền
+      — phải chủ động hạ xuống `O(n log n)` hoặc `O(n)`.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-001
+      - mathematical-foundations-overview-005
+      - function-growth-003
+      - function-growth-004
+      - function-growth-008
+      - function-growth-010
+  - index: 5
+    question: Bạn sẽ sử dụng tính chất logarit để đơn giản hóa biểu thức thời gian chạy của thuật toán ra sao?
+    knowledge: Các đồng nhất thức logarit cơ bản (`log_b(xy)`, `log_b(x^k)`, công thức đổi cơ số `log_a(n) = log_b(n)
+      / log_b(a)`) giải thích vì sao cơ số logarit chỉ là hằng số nhân và biến tích thành tổng trong phân tích cây
+      đệ quy.
+    answer: '**Trả lời trực diện:**
+
+      Các đồng nhất thức logarit cho phép ta **biến phép nhân/lũy thừa phức tạp thành phép cộng/nhân đơn giản**,
+      rút gọn `log(n!)` thành `Θ(n log n)`, và đặc biệt nhờ **công thức đổi cơ số**, mọi logarit với cơ số hằng
+      số $a, b > 1$ chỉ khác nhau một **hằng số nhân** nên đều viết gọn là `O(log n)` không cần ghi cơ số.
+
+
+      **Bốn quy tắc logarit hay dùng nhất trong phân tích thuật toán:**
+
+      - **1. Đổi cơ số (`log_a(n) = log_b(n) / log_b(a)`):** Vì `1 / log_b(a)` là hằng số, nên `log_2(n)`, `log_10(n)`
+      và `ln(n)` đều thuộc cùng một lớp `Θ(log n)`!
+
+      - **2. Lũy thừa (`log(n^k) = k * log(n)`):** `O(log(n^3)) = O(3 log n) = O(log n)` — giải thích vì sao tìm
+      kiếm trên tập kích thước $n^3$ chỉ đắt gấp 3 lần chứ không đắt theo lũy thừa!
+
+      - **3. Tích thành tổng (`log(a * b) = log a + log b`):** `O(log(n) + log(m)) = O(log(nm))` (ví dụ `n` phần
+      tử trên `m` mảng).
+
+      - **4. Xấp xỉ Stirling (`log(n!) = Θ(n log n)`):** Chiều cao cây quyết định của thuật toán sắp xếp so sánh
+      có $n!$ lá là $\log_2(n!) = \Omega(n \log n)$.
+
+
+      **Ví dụ minh họa (Tính số tầng cây đệ quy chia 3: `T(n) = T(n/3) + O(1)`):**
+
+      Sau $k$ bước chia, kích thước còn $n / 3^k = 1 \iff 3^k = n \iff k = \log_3(n) = \frac{\log_2(n)}{\log_2(3)}
+      = \Theta(\log n)$.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Bẫy sai lầm cực kỳ phổ biến:** Cho rằng cơ số logarit *trong số mũ* cũng bỏ qua được! Ví dụ `2^{log_2(n)}
+      = n`, nhưng `2^{log_4(n)} = n^{1/2} = sqrt(n)` — ở vị trí số mũ, hằng số nhân `1/2` làm thay đổi hoàn toàn
+      bậc đa thức (`n` vs `sqrt(n)`), **không được bỏ cơ số khi logarit nằm trên số mũ**!
+
+      '
+    readmeRelated:
+      anchorList:
+      - sequences-and-sums-006
+      - function-growth-002
+      - function-growth-001
+      - function-growth-008
+      - function-growth-009
+  - index: 6
+    question: Bạn sẽ ước lượng tổng số bước trong hai vòng lặp lồng nhau khi giới hạn vòng trong thay đổi theo vòng
+      ngoài như thế nào?
+    knowledge: Kỹ thuật chuyển vòng lặp lồng nhau phụ thuộc biến ngoài thành tổng đại số (như tổng cấp số cộng `sum
+      i`, cấp số nhân hoặc tổng chuỗi điều hòa `sum 1/i ~ ln n`) để đánh giá chính xác bậc tăng trưởng thay vì nhân
+      thô giới hạn ngoài và trong.
+    answer: "**Trả lời trực diện:**\nKhi cận vòng lặp trong phụ thuộc biến vòng ngoài, ta **không được nhân thô\
+      \ cực đại hai vòng lại với nhau** mà phải viết thành **tổng đại số $\\sum_{i} (\\text{số lượt vòng trong tại\
+      \ } i)$**, rồi rút gọn bằng ba chuỗi chuẩn: **cấp số cộng**, **cấp số nhân** hoặc **chuỗi điều hòa (Harmonic)**.\n\
+      \n**Ba mẫu tổng chuỗi kinh điển thường gặp:**\n\n| Mẫu vòng lặp lồng nhau | Biểu thức tổng | Giá trị tiệm\
+      \ cận | Ví dụ thuật toán |\n|---|---|---|---|\n| `for (i=0..n-1) for (j=i+1..n-1)` | `(n-1) + (n-2) + ...\
+      \ + 1` | `n(n-1)/2 = Θ(n^2)` | Bubble/Selection Sort, xét cặp phần tử |\n| `for (i=1; i<=n; i*=2) for (j=0..i-1)`\
+      \ | `1 + 2 + 4 + ... + n` (Cấp số nhân) | `2n - 1 = Θ(n)` | Bottom-up Heapify / động lực cấp phát mảng nhân\
+      \ đôi |\n| `for (i=1..n) for (j=i; j<=n; j+=i)` | `n/1 + n/2 + n/3 + ... + n/n` | `n * H_n ≈ n ln n = Θ(n\
+      \ log n)` | Sàng Eratosthenes / đếm ước toàn dải `1..n` |\n\n**Ví dụ minh họa (Phân tích mẫu 3 — không phải\
+      \ `O(n^2)`!):**\n```java\nfor (int i = 1; i <= n; i++) {\n    for (int j = i; j <= n; j += i) { // Bước nhảy\
+      \ bằng chính i!\n        count[j]++;\n    }\n}\n// Tổng lượt chạy = n * (1 + 1/2 + 1/3 + ... + 1/n) = Θ(n\
+      \ log n), nhanh hơn hẳn O(n^2)!\n```\n\n**Lưu ý thực tế & Bẫy phỏng vấn:**\n- Một biến thể khác rất hay bị\
+      \ nhầm thành `O(n^2)` là **Two Pointers / Sliding Window**: vòng `while` bên trong chạy biến `left++` nhưng\
+      \ `left` **không reset về 0** sau mỗi lượt `right++` $\\implies$ tổng số lượt vòng `while` qua toàn bộ thuật\
+      \ toán bị chặn trên bởi `n`, nên độ phức tạp thực là `Θ(n)`!\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-language-007
+      - sequences-and-sums-003
+      - sequences-and-sums-004
+      - sequences-and-sums-005
+      - sequences-and-sums-006
+      - sequences-and-sums-009
+      - sequences-and-sums-011
+      - function-growth-004
+      - function-growth-006
+      - function-growth-011
+      - single-variable-calculus-014
+- groupID: 6
+  groupName: Số học modulo, xác suất rời rạc và tổng hợp mô hình hóa
+  questions:
+  - index: 0
+    question: Bạn sẽ dùng tính chia hết và số học modulo để giải thích một bài toán đánh số vòng hoặc phân phối
+      khóa ra sao?
+    knowledge: Định lý chia có dư (`a = qm + r` với `0 <= r < m`), tính chất đồng dư thức `a === b (mod m)` bảo
+      toàn qua phép cộng/nhân và ứng dụng vào bộ đệm vòng (circular buffer), băm phân mảnh (hashing) hay lịch tuần
+      hoàn.
+    answer: '**Trả lời trực diện:**
+
+      Số học modulo ánh xạ tập số nguyên vô hạn về **không gian khép kín `{0, 1, ..., m - 1}`** nhờ định lý chia
+      có dư (`a = qm + r`, `0 <= r < m`) và tính chất **đồng dư bảo toàn qua phép cộng và phép nhân**, giúp biểu
+      diễn trực tiếp **bộ đệm vòng (ring buffer)**, **lịch chu kỳ** và **phân phối khóa đều vào `m` bucket/shard**.
+
+
+      **Ba ứng dụng kỹ thuật cốt lõi của Modulo:**
+
+      - **1. Bộ đệm vòng (Circular Buffer / Ring Queue):** Khi con trỏ `head` hoặc `tail` chạm cuối mảng kích thước
+      `M`, bước tiến tiếp theo quay vòng về đầu bằng `(idx + 1) % M` (và lùi 1 bước an toàn không bị âm bằng `(idx
+      - 1 + M) % M`).
+
+      - **2. Phân phối khóa & Băm (`hash(key) % numBuckets`):** Chia đều tải vào `numBuckets` máy chủ hoặc bucket
+      bảng băm (lưu ý nếu `numBuckets` là lũy thừa của 2 thì `x % 2^k` tối ưu thành phép bit `x & (2^k - 1)` cho
+      số không âm).
+
+      - **3. Tính toán tránh tràn số trong thuật toán:** Nhờ `(a + b) % m == ((a % m) + (b % m)) % m` và `(a * b)
+      % m == ((a % m) * (b % m)) % m`, ta có thể lấy dư từng bước trung gian thay vì nhân xong kết quả khổng lồ
+      rồi mới chia.
+
+
+      **Ví dụ minh họa (Bẫy phép `%` với số âm trong Java/C/C++):**
+
+      ```java
+
+      // Trong Java, toán tử % giữ DẤU của số bị chia: (-1) % 8 == -1 (GÂY LỖI ArrayIndexOutOfBounds)!
+
+      int safeIndex = Math.floorMod(index, capacity); // Hoặc ((index % capacity) + capacity) % capacity
+
+      ```
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Hai bẫy kinh điển:** (1) Dùng `hashCode() % N` khi `hashCode()` có thể trả số âm (kể cả `Integer.MIN_VALUE`
+      làm `Math.abs()` vẫn âm!) $\implies$ luôn dùng `(hash & 0x7fffffff) % N` hoặc `Math.floorMod`; (2) Với hệ
+      phân tán cần thêm/bớt node thường xuyên, `hash % N` gây di chuyển gần hết dữ liệu khi `N` đổi $\implies$ dùng
+      **Consistent Hashing**.
+
+      '
+    readmeRelated:
+      anchorList:
+      - number-theory-and-congruences-002
+      - number-theory-and-congruences-008
+      - number-theory-and-congruences-009
+      - number-theory-and-congruences-014
+      - algebraic-structures-004
+      - algebraic-structures-009
+  - index: 1
+    question: Bạn sẽ lựa chọn phương pháp đếm để đánh giá kích thước không gian trạng thái của một hệ thống như
+      thế nào?
+    knowledge: Kết hợp quy tắc nhân, hoán vị, tổ hợp và số lượng biến trạng thái rời rạc để tính lực lượng không
+      gian trạng thái (state space size), qua đó nhận diện sớm hiện tượng bùng nổ tổ hợp (state explosion).
+    answer: "**Trả lời trực diện:**\nĐể ước lượng **kích thước không gian trạng thái (State Space Size)** của một\
+      \ hệ thống, ta biểu diễn trạng thái dưới dạng tích Descartes các biến rời rạc độc lập rồi dùng **quy tắc nhân**\
+      \ tính tổng tổ hợp thô, sau đó **tinh chỉnh bằng tổ hợp/hoán vị hoặc loại trừ các trạng thái bất hợp lệ**\
+      \ — qua đó phát hiện sớm nguy cơ **bùng nổ tổ hợp (State Explosion)**.\n\n**Quy trình 3 bước đánh giá không\
+      \ gian trạng thái:**\n- **1. Liệt kê biến trạng thái và miền giá trị:** Ví dụ $k$ biến boolean (`2^k`), $n$\
+      \ nút mỗi nút có `s` trạng thái (`s^n`).\n- **2. Áp dụng phép đếm phù hợp ràng buộc:**\n  - Thứ tự quan trọng,\
+      \ tất cả khác nhau: Hoán vị `n!`.\n  - Chỉ chọn $k$ phần tử đang bật trong $n$ phần tử không quan tâm thứ\
+      \ tự: Tổ hợp `C(n, k)`.\n  - Chia `m` tác vụ giống nhau vào `n` hàng đợi: Stars and Bars `C(m + n - 1, n -\
+      \ 1)`.\n- **3. So sánh với ngân sách kiểm chứng / RAM:** Xác định xem có thể duyệt vét cạn (model checking\
+      \ / exhaustive test) hay bắt buộc phải trừu tượng hóa / giảm chiều.\n\n**Ví dụ minh họa (Phát hiện State Explosion\
+      \ khi thêm cờ boolean):**\nMột đơn hàng dùng **10 cờ boolean** rời rạc (`isPaid`, `isShipped`, `isCancelled`,\
+      \ ...) có không gian trạng thái lên tới **`2^10 = 1.024`** tổ hợp (trong đó đa số là tổ hợp vô lý). Nếu thay\
+      \ bằng **1 biến `enum OrderStatus` gồm 6 trạng thái hợp lệ**, kích thước giảm từ `1.024` xuống còn **`6`**,\
+      \ triệt tiêu triệt để 1.018 trạng thái rác!\n\n**Lưu ý thực tế & Bẫy phỏng vấn:**\n- Trong kiểm chứng hệ thống\
+      \ đồng thời có $T$ luồng mỗi luồng dài $L$ bước, số cách đan xen tăng theo công thức đa thức hệ số $\\frac{(T\
+      \ \\cdot L)!}{(L!)^T}$ — tăng cực nhanh theo hàm mũ ngay cả khi mỗi luồng rất ngắn; đó là lý do phải tách\
+      \ cô lập trạng thái thay vì kiểm thử mọi interleaving bằng tay.\n"
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-002
+      - mathematical-foundations-overview-005
+      - sets-008
+      - sets-012
+      - cardinality-and-infinity-001
+      - cardinality-and-infinity-007
+      - cardinality-and-infinity-009
+      - counting-principles-001
+      - counting-principles-003
+      - counting-principles-005
+      - counting-principles-008
+      - counting-principles-010
+      - advanced-combinatorics-004
+      - probability-basics-004
+      - models-and-practice-005
+  - index: 2
+    question: Bạn sẽ giải thích xác suất có điều kiện và sự độc lập của các biến cố trong một ví dụ về độ tin cậy
+      hệ thống ra sao?
+    knowledge: Định nghĩa xác suất có điều kiện `P(A | B) = P(A cap B) / P(B)`, tiêu chuẩn độc lập thống kê `P(A
+      cap B) = P(A) * P(B)` và sai lầm phổ biến khi giả định các lỗi hệ thống là độc lập dù có nguyên nhân chung.
+    answer: '**Trả lời trực diện:**
+
+      **Xác suất có điều kiện `P(A | B) = P(A ∩ B) / P(B)`** đo khả năng xảy ra biến cố $A$ khi biết chắc biến cố
+      $B$ đã xảy ra; hai biến cố chỉ **độc lập thống kê** khi sự xuất hiện của $B$ không làm thay đổi xác suất của
+      $A$ (`P(A | B) = P(A)`, tức `P(A ∩ B) = P(A) * P(B)`). Trong thiết kế độ tin cậy, sai lầm chết người nhất
+      là **nhân xác suất lỗi giả định độc lập** khi thực tế chúng cùng chia sẻ một **điểm lỗi chung (Common-Cause
+      Failure)**.
+
+
+      **Bảng so sánh khi tính xác suất sập cả 2 máy chủ dự phòng:**
+
+
+      | Giả định | Công thức tính `P(A sập VÀ B sập)` | Nếu `P(A)=P(B)=0.01` | Ý nghĩa thực tế |
+
+      |---|---|---|---|
+
+      | **Độc lập hoàn toàn** (2 datacenter, 2 nguồn điện, 2 phiên bản khác nhau) | `P(A) * P(B)` | `0.01 * 0.01
+      = 0.0001` (99.99% uptime) | Chỉ đúng khi không dùng chung nguồn điện, switch, DB, hay bản deploy |
+
+      | **Phụ thuộc có điều kiện** (cùng dùng chung 1 switch hoặc cùng 1 script lỗi) | `P(B) * P(A \| B)` | Nếu
+      mất switch thì `P(A \| B) = 1.0` $\implies$ `0.01` (tệ hơn 100 lần!) | **Common-cause failure** xóa sạch lợi
+      ích dự phòng |
+
+
+      **Ví dụ minh họa (Phản chiếu định lý Bayes / Tương quan lỗi):**
+
+      Hai máy chủ web chạy song song trên **cùng một máy chủ vật lý** (hoặc cùng trỏ về **một DB chính duy nhất**):
+      xác suất mỗi máy tự hỏng phần mềm là 1%, nhưng xác suất DB chính chết là 0.5%. Khi DB chết (`B`), xác suất
+      cả 2 web lỗi đồng thời là `100%` — nên độ sẵn sàng toàn hệ thống không thể vượt quá `99.5%` dù bạn nhân lên
+      100 máy web!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Lưu ý phân biệt **hai biến cố xung khắc (disjoint: `A ∩ B = ∅`)** với **hai biến cố độc lập**: với `P(A),
+      P(B) > 0`, hai biến cố xung khắc **KHÔNG BAO GIỜ độc lập** (vì nếu `B` xảy ra thì `A` chắc chắn không thể
+      xảy ra, tức `P(A | B) = 0 != P(A)`!).
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-006
+      - probability-basics-006
+      - probability-basics-007
+      - probability-basics-010
+      - probability-basics-011
+      - random-variables-005
+      - random-variables-006
+      - random-variables-007
+      - models-and-practice-001
+      - models-and-practice-007
+  - index: 3
+    question: Bạn sẽ dùng kỳ vọng toán học để đánh giá số lần thử hoặc chi phí trung bình của một thuật toán ngẫu
+      nhiên như thế nào?
+    knowledge: Định nghĩa giá trị kỳ vọng `E[X] = sum x * P(X = x)` và tính chất tuyến tính của kỳ vọng `E[X + Y]
+      = E[X] + E[Y]` (đúng ngay cả khi các biến ngẫu nhiên không độc lập) cùng biến chỉ thị (indicator random variable)
+      để phân tích chi phí trung bình.
+    answer: '**Trả lời trực diện:**
+
+      **Giá trị kỳ vọng `E[X] = Σ x * P(X = x)`** cho biết chi phí trung bình dài hạn của một thuật toán ngẫu nhiên;
+      kỹ thuật mạnh nhất để tính `E[X]` cho thuật toán phức tạp là phân rã đại lượng cần đo thành tổng các **biến
+      ngẫu nhiên chỉ thị (Indicator Random Variables)** $X_i \in \{0, 1\}$ và dùng **tính chất tuyến tính của kỳ
+      vọng (`E[∑ X_i] = ∑ E[X_i]`)** — vốn luôn đúng **ngay cả khi các bước phụ thuộc nhau**.
+
+
+      **Ba bước phân tích bằng Indicator Random Variables:**
+
+      - **1. Biểu diễn tổng chi phí:** Viết `X = X_1 + X_2 + ... + X_m`, trong đó `X_i = 1` nếu sự kiện chi phí
+      thứ `i` xảy ra và `0` nếu ngược lại.
+
+      - **2. Tính kỳ vọng từng biến đơn:** `E[X_i] = 1 * P(X_i = 1) + 0 = P(sự kiện i xảy ra)`.
+
+      - **3. Cộng tổng tuyến tính:** `E[X] = Σ P(X_i = 1)` mà không cần bận tâm sự phụ thuộc chéo rắc rối giữa các
+      `X_i`!
+
+
+      **Ví dụ minh họa (Phân tích số lần thử trung bình & Băm/Quicksort):**
+
+      - **Bài toán thử lại thành công (Phân phối hình học):** Một yêu cầu thành công mỗi lần gọi với xác suất độc
+      lập $p$. Số lần thử kỳ vọng tới khi thành công đầu tiên là **`E[T] = 1 / p`** (ví dụ $p = 0.25 \implies$ trung
+      bình mất `4` lần gọi).
+
+      - **Bài toán đếm số lần cập nhật biến `max` khi duyệt hoán vị ngẫu nhiên độ dài `n`:** Phần tử thứ `i` (`1..n`)
+      lớn hơn tất cả phần tử trước đó với xác suất `1 / i`. Nhờ tuyến tính kỳ vọng, số lần gán `max = a[i]` trung
+      bình là $\sum_{i=1}^{n} \frac{1}{i} = H_n \approx \ln n$!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Cảnh báo rủi ro của Kỳ vọng:** Kỳ vọng `E[X]` thấp không bảo đảm mọi trường hợp đều nhanh (một thuật toán
+      chạy `1 ms` 99% thời gian nhưng `100 giây` ở 1% trường hợp vẫn có kỳ vọng ~1 giây nhưng phá nát **p99 latency**!).
+      Luôn kiểm tra cả **phương sai / cận đuôi xác suất (tail bound)** bên cạnh giá trị kỳ vọng.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-006
+      - random-variables-002
+      - random-variables-008
+      - probability-distributions-001
+      - probability-distributions-003
+      - expectations-and-convergence-001
+      - expectations-and-convergence-002
+      - expectations-and-convergence-015
+  - index: 4
+    question: Bạn sẽ đánh giá giả định nào cần có trước khi áp dụng một mô hình xác suất vào dữ liệu thực tế?
+    knowledge: Các giả định nền của mô hình xác suất rời rạc (không gian mẫu đầy đủ, tính độc lập, phân bố đồng
+      đều hoặc phân bố cố định theo thời gian) và tác động của dữ liệu lệch (skew) hoặc tương quan ẩn làm sai lệch
+      dự đoán thực tế.
+    answer: '**Trả lời trực diện:**
+
+      Mọi công thức xác suất đơn giản đều dựa trên các giả định ngầm về **tính đầy đủ của không gian mẫu, tính độc
+      lập giữa các sự kiện, phân bố đồng đều (uniform)** và **tính dừng theo thời gian (stationarity)**; nếu dữ
+      liệu thực tế bị **lệch phân phối (skew)** hoặc có **tương quan ẩn**, kết quả dự đoán từ mô hình sẽ sai lệch
+      nghiêm trọng.
+
+
+      **Checklist 4 giả định bắt buộc phải kiểm tra trước khi áp dụng:**
+
+      - **1. Tính đồng đều (Uniformity):** Công thức Hash Table $O(1)$ giả định khóa rơi đều vào các bucket; thực
+      tế dữ liệu người dùng thường tuân theo **quy luật Zipf (80/20)** — một vài "hot key" nhận 80% lưu lượng làm
+      quá tải đúng 1 shard!
+
+      - **2. Tính độc lập (Independence):** Phân tích tỷ lệ lỗi hay tỷ lệ cache miss giả định các request độc lập;
+      thực tế lỗi mạng hay burst traffic có tính bầy đàn (clustered/correlated).
+
+      - **3. Không gian mẫu đầy đủ & Không thiên lệch mẫu (Sampling Bias):** Tính xác suất từ log lỗi chỉ ghi nhận
+      các request tới được server sẽ bỏ sót các request rớt ngay ở DNS/firewall (**Survivorship Bias**).
+
+      - **4. Tính dừng theo thời gian (Stationarity):** Tỷ lệ tải giờ thấp điểm không đại diện cho giờ flash sale.
+
+
+      **Ví dụ minh họa (Phân bổ Shard theo ID tuần tự hoặc Zipf):**
+
+      Nếu thiết kế bộ cân bằng tải giả định mọi user gửi số request đồng đều (Uniform), hệ thống chịu tải tốt khi
+      test giả lập ngẫu nhiên; nhưng khi chạy thật, một chiến dịch flash sale khiến 1 user/1 mặt hàng chiếm 40%
+      toàn bộ lưu lượng làm nghẽn cục bộ 1 node dù các node khác rảnh.
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Khi phỏng vấn thiết kế hệ thống hoặc phân tích thuật toán ngẫu nhiên, luôn chủ động nêu rõ giả định: *"Nếu
+      khóa phân bố đều... thì tải mỗi node là $N/K$; nhưng nếu thực tế có hot-key lệch (Zipf), ta cần thêm salting
+      key hoặc cache tầng biên."*
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-006
+      - probability-basics-001
+      - probability-basics-004
+      - probability-basics-010
+      - probability-basics-013
+      - random-variables-002
+      - random-variables-007
+      - random-variables-011
+      - probability-distributions-007
+      - probability-distributions-013
+      - statistics-and-inference-001
+      - statistics-and-inference-014
+      - models-and-practice-007
+      - models-and-practice-008
+  - index: 5
+    question: Khi một bài toán có nhiều cách mô hình hóa bằng tập hợp, quan hệ và đồ thị, bạn sẽ chọn mô hình nào
+      dựa trên tiêu chí gì?
+    knowledge: 'Tiêu chí chọn cấu trúc mô hình hóa toán học: tập hợp cho quan hệ thuộc về và phép toán logic tập,
+      quan hệ cho tính chất cấu trúc/tương đương/thứ tự, và đồ thị khi cần bài toán đường đi, kết nối, chu trình
+      hay luồng phụ thuộc.'
+    answer: '**Trả lời trực diện:**
+
+      Ta chọn cấu trúc mô hình hóa dựa trên **loại câu hỏi cốt lõi mà bài toán cần trả lời**: chọn **Tập hợp (Set)**
+      cho bài toán thành viên và lọc tổ hợp, chọn **Quan hệ / Thứ tự (Relation / Poset)** cho bài toán phân nhóm
+      tương đương và xếp hạng, và chọn **Đồ thị (Graph)** cho bài toán kết nối đa bước, tìm đường đi, phát hiện
+      chu trình và tối ưu luồng.
+
+
+      **Bảng tiêu chí lựa chọn mô hình toán học:**
+
+
+      | Mô hình toán học | Câu hỏi bài toán cần giải quyết | Phép toán / Thuật toán mở khóa | Ví dụ thực tế |
+
+      |---|---|---|---|
+
+      | **Tập hợp / Đa tập** | "Phần tử có thuộc nhóm không? Giao/hợp hai nhóm là gì?" | `∈`, `∪`, `∩`, `\`, đếm
+      lực lượng / tần suất | Phân quyền RBAC, lọc thẻ (tags), đếm phần tử duy nhất |
+
+      | **Quan hệ (Tương đương / Thứ tự)** | "Hai đối tượng có cùng nhóm không? Cái nào xếp trước?" | Lớp tương
+      đương (Union-Find), so sánh thứ tự | Gộp người dùng trùng lặp, sắp xếp phiên bản |
+
+      | **Đồ thị / Cây** | "Từ A có đi tới B được không? Đường ngắn nhất? Có vòng lặp không?" | BFS, DFS, Dijkstra,
+      Topological Sort, SCC | Phụ thuộc package, định tuyến mạng, phát hiện deadlock |
+
+
+      **Ví dụ minh họa (Cùng bài toán quản lý quyền truy cập):**
+
+      - Chỉ kiểm tra *"User có quyền `EDIT` không?"* $\implies$ Mô hình **Tập hợp** `Set<Permission>` là gọn nhẹ
+      nhất ($O(1)$).
+
+      - Khi hệ thống cho phép **vai trò kế thừa vai trò (`Admin -> Editor -> Viewer`)** và cần phát hiện kế thừa
+      vòng $\implies$ Phải nâng cấp sang mô hình **Đồ thị có hướng (DAG)** để duyệt phân cấp và chặn chu trình!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - **Nguyên tắc tối giản (Occam''s Razor trong mô hình hóa):** Luôn chọn mô hình **đơn giản nhất đủ biểu đạt
+      ràng buộc bài toán** — không dùng đồ thị tổng quát nặng nề khi bài toán thực chất chỉ là kiểm tra thuộc tập
+      hợp hay thứ tự tuyến tính 1 chiều.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-003
+      - mathematical-foundations-overview-005
+      - mathematical-foundations-overview-008
+      - sets-012
+      - graph-theory-014
+      - graph-theory-001
+      - models-and-practice-002
+  - index: 6
+    question: Bạn sẽ kiểm chứng một chứng minh thuật toán bằng cách đối chiếu với trường hợp biên và các giả định
+      đầu vào như thế nào?
+    knowledge: 'Quy trình kiểm tra độ vững chắc của chứng minh thuật toán: rà soát từng bước suy diễn xem có dựa
+      vào giả định ngầm về kích thước đầu vào, tính duy nhất, thứ tự hay số nguyên/thực, rồi kiểm thử chéo tại các
+      trường hợp biên (`n = 0, 1`, rỗng, trùng lặp).'
+    answer: '**Trả lời trực diện:**
+
+      Một chứng minh thuật toán vẫn có thể sai nếu ẩn chứa **giả định ngầm chưa kiểm chứng**; để thẩm định độ vững
+      chắc của chứng minh, ta rà soát từng bước suy luận để lôi ra mọi giả định ngầm (tính duy nhất, phần tử dương,
+      không trùng lặp, mảng không rỗng) rồi **cố ý thử phá vỡ chứng minh tại các trường hợp biên nhỏ nhất và khắc
+      nghiệt nhất**.
+
+
+      **Checklist 5 điểm kiểm toán một chứng minh thuật toán:**
+
+      - **1. Kiểm tra bước cơ sở tại biên nhỏ nhất (`n = 0`, `n = 1`, `n = 2`):** Chứng minh chia mảng `n/2` hay
+      ghép cặp `(a[i], a[i+1])` có sập ở `n = 0` hoặc `n = 1` không?
+
+      - **2. Kiểm tra giả định "phân biệt / không trùng lặp":** Thuật toán hoặc bất biến có ngầm giả sử mọi phần
+      tử đôi một khác nhau (`a[i] != a[j]`) hay không? (Rất hay sai ở Quickselect/Binary Search khi có nhiều giá
+      trị bằng nhau!).
+
+      - **3. Kiểm tra giả định "dương / không âm":** Chứng minh Dijkstra hay thuật toán cửa sổ trượt có sụp đổ khi
+      xuất hiện số `0` hoặc số âm không?
+
+      - **4. Kiểm tra chia đều & làm tròn nguyên:** Bước quy nạp viết `n/2` có đúng với cả `n` lẻ (`floor`/`ceil`)
+      mà vẫn bảo đảm kích thước bài toán con **giảm nghiêm ngặt** nhỏ hơn `n` không?
+
+      - **5. Kiểm tra sự lệch giữa Toán học lý tưởng và Kiểu máy tính:** Phép cộng có tràn `int32`, phép chia số
+      thực có sai số làm tròn phá bất biến `<=` không?
+
+
+      **Ví dụ minh họa (Phát hiện lỗ hổng chứng minh Sliding Window tìm tổng bằng `K`):**
+
+      Chứng minh thuật toán hai con trỏ `while (sum > K) sum -= a[left++];` đúng vì *"tăng `left` làm `sum` giảm
+      nên không cần lùi `left` lại"*. Khi đối chiếu giả định đầu vào: bước này **ngầm giả định mọi phần tử `a[i]
+      >= 0`**! Chỉ cần thử mảng có số âm `[5, -3, 2]` với `K = 4`, phép lập luận sụp đổ ngay lập tức!
+
+
+      **Lưu ý thực tế & Bẫy phỏng vấn:**
+
+      - Đây là kỹ năng cực kỳ giá trị trong phỏng vấn và code review: trước khi tin vào một lời giải thích "hiển
+      nhiên đúng", hãy luôn tự hỏi *"Chứng minh này sẽ gãy nếu tôi đưa vào `0`, số âm, phần tử trùng hoặc mảng rỗng?"*.
+
+      '
+    readmeRelated:
+      anchorList:
+      - mathematical-foundations-overview-004
+      - mathematical-foundations-overview-007
+      - predicate-logic-010
+      - predicate-logic-009
+      - proof-methods-013
+      - proof-methods-010
+      - proof-methods-006
+      - induction-and-invariants-011
+      - induction-and-invariants-012
+      - sequences-and-sums-012
+      - models-and-practice-003
+      - models-and-practice-012
+      - models-and-practice-013

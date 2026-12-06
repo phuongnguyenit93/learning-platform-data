@@ -1,3 +1,3 @@
-menuLevel1: Health nền tảng
-menuLevel2: Vai trò của HealthContributor, HealthIndicator và CompositeHealthContributor
+menuLevel1: Core Health Checks
+menuLevel2: Roles of HealthContributor, HealthIndicator, and CompositeHealthContributor
 status: TRANSLATE

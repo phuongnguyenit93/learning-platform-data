@@ -1,4 +1,4 @@
-# @TransactionalEventListener for Transaction-Outcome-Bound Processing
+# @TransactionalEventListener for Transaction-Outcome-Bound Handling
 
 In Spring Framework, a business operation may **write data inside a transaction** while also needing to send notifications, update caches, create audit records, or dispatch work to another system. Event timing is critical: if a consumer performs side work **before the transaction commits**, an external system may receive a notification about a record that is later rolled back. When you want processing to occur only after a transaction succeeds, Spring provides **`@TransactionalEventListener`**, binding a listener to a **transaction phase** rather than running immediately when the event is published.
 

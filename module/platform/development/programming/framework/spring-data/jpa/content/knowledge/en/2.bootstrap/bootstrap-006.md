@@ -1,4 +1,4 @@
-# Distinguishing Embedded Databases from Production Databases
+# Distinguishing embedded databases from production databases
 
 In Spring Data JPA, an embedded database and a database used in deployment (typically a server database or external database) differ primarily in **how they run, where data is stored, and how the application connects**. Spring Data JPA still works through Repositories, JPA, and Hibernate; when switching database types, what typically changes are the JDBC driver, DataSource configuration, schema management, and operations.
 

@@ -1,4 +1,4 @@
-# Configuring Common Key-Values and Enabling or Disabling Observation Groups
+# Configuring global key-values and toggling observation groups
 
 ## 1. Problem: One Application, Many Measurements
 

@@ -1,3 +1,3 @@
-menuLevel1: Callable và Future
-menuLevel2: Quan hệ bộ nhớ sau khi Future.get hoàn tất
-status: ''
+menuLevel1: Callable and Future
+menuLevel2: Memory Visibility Guarantees After Future.get Completes
+status: TRANSLATE

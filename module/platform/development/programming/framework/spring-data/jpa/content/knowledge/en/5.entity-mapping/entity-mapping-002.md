@@ -1,4 +1,4 @@
-# Requirements for Constructors, Entity Classes, and Proxyability
+# Constructor, class visibility, and proxy requirements for entities
 
 ## 1. Why Do Entities Have Special Rules?
 

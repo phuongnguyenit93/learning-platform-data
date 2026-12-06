@@ -1,4 +1,4 @@
-# Preventing Expired or Obsolete Work from Continuing to Cause Side Effects
+# Preventing Expired Tasks from Producing Further Side Effects
 
 ## 1. The Problem: Expiring Does Not Mean the Work Stopped
 

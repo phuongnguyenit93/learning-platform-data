@@ -1,4 +1,4 @@
-# Declaring Repository Methods with @Procedure
+# Declaring Repository methods with @Procedure
 
 ## 1. Objectives
 

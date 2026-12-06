@@ -1,4 +1,4 @@
-# Using the * Character in Configuration and Quoting Rules in YAML
+# Using wildcard * in YAML properties and proper quoting
 
 ## 1. One Character, Two Processing Layers
 

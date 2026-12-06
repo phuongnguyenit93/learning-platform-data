@@ -1,4 +1,4 @@
-# Coordinating Migrations, Mapping Validation, and Application Startup
+# Coordinating migrations, schema validation, and app startup
 
 ## Objectives
 

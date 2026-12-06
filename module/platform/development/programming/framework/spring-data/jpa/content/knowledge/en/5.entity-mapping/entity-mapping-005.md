@@ -1,4 +1,4 @@
-# Distinguishing Mapping Constraints, Bean Validation, and Database Constraints
+# Mapping constraints vs Bean Validation vs database constraints
 
 When building a JPA entity, you often encounter annotations such as **@Column(nullable = false)**, **@NotNull**, **@Size**, and database constraints like **NOT NULL**, **UNIQUE**, and **CHECK**. They may describe seemingly similar conditions, but they operate at different layers and are checked at different times.
 

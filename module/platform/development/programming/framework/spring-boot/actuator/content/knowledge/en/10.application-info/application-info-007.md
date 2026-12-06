@@ -1,4 +1,4 @@
-# Building an InfoContributor for Custom Application Information
+# Writing a custom InfoContributor for app-specific metadata
 
 ## 1. Understanding the Role of InfoContributor
 

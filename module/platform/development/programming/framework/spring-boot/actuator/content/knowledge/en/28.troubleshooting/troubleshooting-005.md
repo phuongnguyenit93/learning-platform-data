@@ -1,4 +1,4 @@
-# Finding Why a Health Group Has a Non-Existent Member or Wrong Status Mapping
+# Fixing invalid health group members or wrong HTTP status mappings
 
 ## 1. Identify Which Step the Error Occurs In
 

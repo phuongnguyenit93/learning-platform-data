@@ -1,4 +1,4 @@
-# Partial Updates, Null Values, and Avoiding Unintended Data Overwrites
+# Partial updates, null semantics, and preventing unintended overwrites
 
 A partial update modifies only the fields that a client actually intends to change. In Spring Data JPA APIs, a common mistake is receiving a DTO with many `null` properties, creating a new entity from that DTO, and calling `save()`. Properties omitted from the request can be interpreted as null values and overwrite existing data.
 

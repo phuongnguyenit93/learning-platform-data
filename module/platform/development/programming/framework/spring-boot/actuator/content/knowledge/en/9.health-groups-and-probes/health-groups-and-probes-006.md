@@ -1,4 +1,4 @@
-# Enabling Probes Inside and Outside Kubernetes Environments
+# Enabling availability probes inside and outside Kubernetes
 
 ## 1. What Problem Do Probes Solve?
 

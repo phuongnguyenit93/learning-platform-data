@@ -1,4 +1,4 @@
-# Reviewing Endpoint, Configuration, and Library Changes When Upgrading Spring Boot
+# Auditing endpoint, property, and library changes on Boot upgrades
 
 > Scope: reviewing operability of applications with Spring Boot Actuator. The two concrete version examples are Prometheus changes moving from Boot 3.2 to 3.3 and endpoint permission changes moving from Boot 3.3 to 3.4. They illustrate how to analyze an upgrade, not a recommendation to pick a single target version for every project.
 

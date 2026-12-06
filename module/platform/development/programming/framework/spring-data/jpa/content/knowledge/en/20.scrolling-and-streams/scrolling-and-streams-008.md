@@ -1,4 +1,4 @@
-# Closing Streams, Fetch Size, and Connection Hold Time in Spring Data JPA
+# Closing Streams, fetch size, and connection hold duration
 
 Spring Data JPA can return query results as a Java `Stream<T>` to process a large dataset element by element. This is useful for exports, reconciliation, and bulk processing, but requires properly managing three related resources: the Java Stream, the JDBC ResultSet/Statement, and the transaction/persistence context.
 

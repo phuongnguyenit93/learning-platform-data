@@ -1,4 +1,4 @@
-# Designing Sort Order and Indexes for Keyset
+# Designing sort orders and indexes for keyset pagination
 
 ## Objectives
 

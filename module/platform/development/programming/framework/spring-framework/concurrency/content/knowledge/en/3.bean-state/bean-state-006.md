@@ -1,4 +1,4 @@
-# Choosing `synchronized`, `Lock`, or Atomics by Invariant Scope
+# Choosing synchronized, Lock, or Atomics by Invariant Scope
 
 **Module:** Spring Framework - concurrency  
 **Group:** Bean state  

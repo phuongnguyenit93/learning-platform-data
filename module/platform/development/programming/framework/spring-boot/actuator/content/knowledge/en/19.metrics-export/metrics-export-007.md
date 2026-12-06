@@ -1,4 +1,4 @@
-# Enabling or Disabling Individual Registries and Default Export Behavior
+# Enabling or disabling individual registries and default exports
 
 ## 1. Choosing Metrics Destinations Before Configuring Export
 

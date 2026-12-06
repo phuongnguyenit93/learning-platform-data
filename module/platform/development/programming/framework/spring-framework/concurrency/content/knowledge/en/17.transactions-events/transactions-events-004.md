@@ -1,4 +1,4 @@
-# Do Not Pass an EntityManager or ORM Session to Another Execution Thread
+# Never Sharing EntityManager or ORM Sessions Across Threads
 
 ## 1. Main Idea: A Thread Boundary Is Also a Persistence Context Boundary
 

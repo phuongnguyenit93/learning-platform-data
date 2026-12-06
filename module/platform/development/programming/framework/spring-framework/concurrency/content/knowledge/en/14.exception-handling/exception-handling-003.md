@@ -1,4 +1,4 @@
-# AsyncUncaughtExceptionHandler for @Async Methods Returning void
+# AsyncUncaughtExceptionHandler for void @Async Methods
 
 > **Module:** Spring Framework – concurrency  
 > **Parent topic:** Exception Handling  

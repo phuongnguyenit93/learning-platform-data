@@ -1,4 +1,4 @@
-# Handling Missing References and Provider Lazy-Loading Limitations in Spring Data JPA
+# Handling missing references and provider lazy-loading limits
 
 In JPA, a relationship property can point to an entity that does not exist in the database, or it can be a reference whose state has not been fully loaded yet. These two situations are often confused:
 

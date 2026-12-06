@@ -1,4 +1,4 @@
-# Distinguishing Temporary Log Level Changes from Persisted Configuration
+# Temporary runtime log changes vs. persisted configuration
 
 ## 1. Two Different Places Can Both Talk About Log Levels
 

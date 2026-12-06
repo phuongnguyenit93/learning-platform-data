@@ -1,4 +1,4 @@
-# Configuring JPA with Java Without Spring Boot
+# Java-based JPA configuration without Spring Boot
 
 Spring Data JPA can run in a standard Spring Framework application without Spring Boot. Without Boot, you can still use the Spring IoC container, Spring Data repositories, JPA, and Hibernate; however, you must manually declare the infrastructure components that Boot normally auto-configures.
 

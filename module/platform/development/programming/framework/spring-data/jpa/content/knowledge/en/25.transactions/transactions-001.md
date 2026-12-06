@@ -1,4 +1,4 @@
-# Transaction Boundaries per Business Operation
+# Aligning transaction boundaries with business operations
 
 In Spring Data JPA, a transaction boundary should enclose a single business operation that needs to be executed consistently. An operation such as placing an order may read the customer, check inventory, update the product, save the order, record an inventory movement, and create an outbox event. If these changes belong to the same database transaction, they commit together on success or roll back together on an appropriate error.
 

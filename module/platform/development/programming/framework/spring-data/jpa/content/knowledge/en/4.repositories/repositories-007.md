@@ -1,4 +1,4 @@
-# Preventing Intermediate Repository Creation with `@NoRepositoryBean`
+# Preventing intermediate repository instantiation with @NoRepositoryBean
 
 ## 1. Why Do We Need Intermediate Repositories?
 

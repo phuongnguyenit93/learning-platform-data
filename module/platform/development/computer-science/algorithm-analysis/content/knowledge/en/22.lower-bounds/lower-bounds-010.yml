@@ -1,3 +1,3 @@
-menuLevel1: Cận dưới
-menuLevel2: Quy dẫn một bài toán đã có cận dưới sang bài toán đang xét
-status: ''
+menuLevel1: Lower Bounds
+menuLevel2: Reducing a problem with a known lower bound to the target problem
+status: TRANSLATE

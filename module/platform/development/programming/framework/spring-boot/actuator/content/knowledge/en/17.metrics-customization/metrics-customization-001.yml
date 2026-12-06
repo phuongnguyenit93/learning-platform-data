@@ -1,3 +1,3 @@
-menuLevel1: Tùy biến metrics
-menuLevel2: Cấu hình tag chung bằng management.metrics.tags và MeterRegistryCustomizer
+menuLevel1: Customizing Metrics
+menuLevel2: Setting common tags via management.metrics.tags and MeterRegistryCustomizer
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Using the Logfile Endpoint When an Application Has Configured a Log File
+# Serving application logs via logfile when file logging is enabled
 
 When investigating an issue on a running Spring Boot application, an operator may need to read messages already written to a log file. Actuator's `logfile` endpoint provides an HTTP path to read the contents of the log file identified by the application.
 

@@ -1,4 +1,4 @@
-# What Is Actuator and How Does It Solve Application Operations Challenges?
+# What Spring Boot Actuator is and how it solves operational visibility
 
 ## 1. From “Running” to “Operable”
 

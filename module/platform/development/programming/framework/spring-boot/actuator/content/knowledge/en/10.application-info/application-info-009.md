@@ -1,4 +1,4 @@
-# Distinguishing info from the sbom Endpoint and Requirements for Providing a Software Bill of Materials
+# Distinguishing info from the sbom endpoint and SBOM prerequisites
 
 ## 1. Two Different Questions About the Same Application
 

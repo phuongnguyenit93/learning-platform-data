@@ -1,3 +1,3 @@
-menuLevel1: Kiểm thử Actuator
-menuLevel2: Kiểm thử HealthIndicator và InfoContributor độc lập
-status: ''
+menuLevel1: Testing Actuator
+menuLevel2: Unit-testing HealthIndicator and InfoContributor beans
+status: TRANSLATE

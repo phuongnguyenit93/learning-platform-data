@@ -1,4 +1,4 @@
-# Detecting N+1 Queries and Query Count Regressions
+# Detecting N+1 and query-count regressions
 
 N+1 is a performance issue that occurs when an application executes one query to fetch a list of root entities, and then runs one extra query per entity when accessing a lazy association. With N records, query counts can grow from 1 to 1 + N. The endpoint still returns correct data and may appear fast with a handful of records, yet degrades sharply as data grows.
 

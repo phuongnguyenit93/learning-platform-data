@@ -1,4 +1,4 @@
-# Receiving Query Parameters or Request Bodies and Controlling Required Parameters
+# Accepting query/body parameters and handling optionality
 
 An Actuator operation can receive inputs from the URL's query string or properties in a JSON body. However, “having parameters in the Java signature” does not describe the whole contract: you need to know which names are used to bind data, which fields are required, which are allowed to be omitted, when type conversion occurs, and which parts must be validated by business logic.
 

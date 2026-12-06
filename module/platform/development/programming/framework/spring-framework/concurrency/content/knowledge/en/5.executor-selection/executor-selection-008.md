@@ -1,4 +1,4 @@
-# Choosing an Execution Strategy by Load, Environment, and Lifecycle Requirements
+# Selecting Execution Strategies by Load, Environment, and Lifecycle
 
 ## 1. Goal and Principles for Executor Selection
 

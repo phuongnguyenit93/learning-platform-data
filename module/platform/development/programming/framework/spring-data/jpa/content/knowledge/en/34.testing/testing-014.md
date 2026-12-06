@@ -1,4 +1,4 @@
-# Managing Fixtures With @Sql, Migrations, and Deterministic Data
+# Managing fixtures with @Sql, migrations, and deterministic data
 
 A reliable Spring Data JPA test must know the exact schema and data it runs against. Three common concepts play distinct roles:
 

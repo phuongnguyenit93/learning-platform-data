@@ -1,4 +1,4 @@
-# CascadeType and the Propagation Scope of Each Operation
+# CascadeType and propagation scope per operation
 
 In JPA, one entity can reference another entity. When performing an operation on a parent entity, we sometimes want the corresponding operation applied to related entities. For example, when saving a new author along with their books, we may want to save both the author and the books within the same business flow.
 

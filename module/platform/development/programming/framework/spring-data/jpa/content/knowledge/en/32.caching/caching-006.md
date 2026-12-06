@@ -1,4 +1,4 @@
-# Query Hints and `CacheRetrieveMode`, `CacheStoreMode` in Spring Data JPA
+# Query hints with CacheRetrieveMode and CacheStoreMode
 
 In Spring Data JPA, a **query hint** is an instruction passed alongside a query to the JPA provider (for example, Hibernate). The two standard hints `CacheRetrieveMode` and `CacheStoreMode` control how a read/write operation interacts with the **second-level cache (L2)**. Understanding them properly helps you decide when cached data can be leveraged, when stale L2 data should be bypassed, and when L2 should be refreshed after reading from the database.
 

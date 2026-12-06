@@ -1,4 +1,4 @@
-# Restricting Access via Internal Network, Reverse Proxy, and Firewall
+# Restricting management access via internal networks, proxies, and firewalls
 
 ## 1. Why Does Actuator Need a Separate Access Path?
 

@@ -1,4 +1,4 @@
-# Organizing Queries in META-INF/orm.xml
+# Organizing queries in META-INF/orm.xml
 
 In JPA, named queries can be declared using annotations on entities or in an XML mapping file. As the number of queries grows, placing every query in entity annotations or scattering them across repositories can make source code harder to read and manage.
 

@@ -1,4 +1,4 @@
-# Passing Identifiers or Immutable Data Instead of Session-Bound Entities
+# Passing IDs or Immutable DTOs Instead of Managed Entities
 
 ## 1. The Problem: A JPA Entity Is Not a Thread-Safe Message
 

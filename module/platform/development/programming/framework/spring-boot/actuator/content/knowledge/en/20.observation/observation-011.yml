@@ -1,3 +1,3 @@
-menuLevel1: Observation
-menuLevel2: Tránh tạo observation lồng không cần thiết khi framework đã tự quan sát
+menuLevel1: Micrometer Observation API
+menuLevel2: Avoiding redundant nested observations where Spring instruments automatically
 status: TRANSLATE

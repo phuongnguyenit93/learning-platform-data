@@ -1,4 +1,4 @@
-# Handling InterruptedException and Preserving the Interrupt Signal Appropriately
+# Handling InterruptedException and Preserving Interrupt Status
 
 ## 1. Why Does InterruptedException Matter in Spring Applications?
 

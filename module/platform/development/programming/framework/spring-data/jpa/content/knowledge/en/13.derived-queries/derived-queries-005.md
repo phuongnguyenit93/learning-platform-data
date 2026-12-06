@@ -1,4 +1,4 @@
-# Handling Null, Boolean, In, and NotIn in Spring Data JPA
+# Handling null, boolean, In, and NotIn predicates
 
 ## Objectives
 

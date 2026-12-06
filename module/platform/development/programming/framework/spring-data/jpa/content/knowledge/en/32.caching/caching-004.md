@@ -1,4 +1,4 @@
-# Query Result Cache and Its Relationship with Entity Cache
+# Query result cache and its interaction with the Entity cache
 
 ## 1. Why distinguish the cache types in JPA?
 

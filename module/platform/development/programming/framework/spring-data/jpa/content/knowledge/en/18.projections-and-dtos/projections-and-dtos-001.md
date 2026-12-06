@@ -1,4 +1,4 @@
-# Why Select Only the Data You Need Instead of Always Loading the Entity
+# Why select only needed fields instead of always loading Entities
 
 ## Objectives
 

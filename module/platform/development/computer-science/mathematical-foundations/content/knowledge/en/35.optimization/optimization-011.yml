@@ -1,3 +1,3 @@
-menuLevel1: Tối ưu hóa
-menuLevel2: Hạ gradient, lựa chọn bước và tiêu chí dừng
-status: ''
+menuLevel1: Optimization
+menuLevel2: Gradient descent, step-size selection, and stopping criteria
+status: TRANSLATE

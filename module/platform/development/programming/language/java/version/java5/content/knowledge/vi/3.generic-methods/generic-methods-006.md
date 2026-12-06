@@ -791,10 +791,10 @@ static <T extends Number & Comparable<? super T>> T larger(T a, T b) {
 
 ## Tài liệu chuẩn để đọc thêm
 
-- [Java Language Specification — Type Parameters (`4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): bound và type parameter, kể cả giao nhiều bound.
-- [Java Language Specification — Generic Methods (`8.4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): cú pháp khai báo phương thức generic.
-- [Java Language Specification — Type Inference (`18)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): quy tắc suy luận đối số kiểu.
-- [Java Language Specification — Type Erasure (`4.6)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): cách bound quyết định erasure.
+- [Java Language Specification — Type Parameters (§4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.4): bound và type parameter, kể cả giao nhiều bound.
+- [Java Language Specification — Generic Methods (§8.4.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.4): cú pháp khai báo phương thức generic.
+- [Java Language Specification — Type Inference (§18)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): quy tắc suy luận đối số kiểu.
+- [Java Language Specification — Type Erasure (§4.6)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): cách bound quyết định erasure.
 - [Oracle Java Tutorials — Bounded Type Parameters](https://docs.oracle.com/javase/tutorial/java/generics/bounded.html): ví dụ về upper bound và nhiều bound.
 - [Oracle Java Tutorials — Generic Methods](https://docs.oracle.com/javase/tutorial/java/generics/methods.html): khai báo và gọi phương thức generic.
 

@@ -1,4 +1,4 @@
-# Selecting Methods with `@RepositoryDefinition` and Base Interfaces
+# Selective method exposure with @RepositoryDefinition and base interfaces
 
 ## Objectives
 

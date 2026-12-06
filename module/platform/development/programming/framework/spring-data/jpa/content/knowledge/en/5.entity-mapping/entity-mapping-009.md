@@ -1,4 +1,4 @@
-# Mapping LOBs, Binary Data, and the Cost of Loading Large Data
+# Mapping LOBs, binary data, and large-payload loading costs
 
 In JPA, a LOB (Large Object) is large data, usually long text or binary data such as images, PDFs, audio, and attachments. Entities can map these values using Java types like String, byte[], Blob, or Clob. However, field declaration is only part of the problem: how the database stores LOBs, how Hibernate loads data, and when the application reads content significantly determine memory usage, query latency, and scalability.
 

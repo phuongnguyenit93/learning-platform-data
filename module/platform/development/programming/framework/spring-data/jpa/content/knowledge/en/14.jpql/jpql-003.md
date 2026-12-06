@@ -1,4 +1,4 @@
-# SELECT, WHERE, ORDER BY, and Conditional Expressions in JPQL
+# SELECT, WHERE, ORDER BY, and conditional expressions
 
 JPQL (Jakarta Persistence Query Language) is JPA's entity-oriented query language. JPQL uses entity names and Java attributes from the persistence model, and a provider such as Hibernate translates the query into database-specific SQL. Therefore, JPQL typically does not reference physical table or column names directly.
 

@@ -1,4 +1,4 @@
-# Distinguishing 404 Errors Caused by Wrong Paths, Disabled Endpoints, or Unexposed Endpoints
+# Distinguishing 404s from wrong paths, disabled endpoints, or unexposed IDs
 
 ## 1. One 404 Status Code, Three Different Questions
 

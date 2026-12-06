@@ -1,4 +1,4 @@
-# Inspecting Servlet and Reactive Request Mappings with the mappings Endpoint
+# Inspecting Servlet and Reactive routes via mappings
 
 ## 1. What questions do request mappings answer?
 

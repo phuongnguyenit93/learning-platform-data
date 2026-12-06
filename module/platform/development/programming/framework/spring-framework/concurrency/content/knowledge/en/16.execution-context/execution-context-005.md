@@ -1,4 +1,4 @@
-# Propagating Request Correlation IDs and Logging Context in Spring Framework
+# Propagating Correlation IDs and Logging Context (MDC)
 
 When an HTTP request passes through a controller and is handed off to `@Async`, `ThreadPoolTaskExecutor`, or `CompletableFuture`, the request *correlation ID* is frequently lost from log lines on the worker thread. The cause is not Spring "dropping" a normal parameter, but rather that many logging libraries store the **Mapped Diagnostic Context (MDC)** per **thread**. The HTTP-handling thread and the thread pulling a task from a pool are not necessarily the same. Moreover, thread pools **reuse workers**, so without proper context cleanup, a request can be mistakenly tagged with the previous request's ID.
 

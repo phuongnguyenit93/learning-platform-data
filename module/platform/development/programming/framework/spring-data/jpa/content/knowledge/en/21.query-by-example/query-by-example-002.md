@@ -1,4 +1,4 @@
-# Configuring Included or Ignored Properties
+# Configuring included and ignored properties
 
 ## Objective
 

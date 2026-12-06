@@ -1,4 +1,4 @@
-# ScheduledFuture for Tracking and Cancelling Schedules
+# Tracking and Canceling Scheduled Tasks via ScheduledFuture
 
 ## 1. Why Does a TaskScheduler Need to Return ScheduledFuture?
 

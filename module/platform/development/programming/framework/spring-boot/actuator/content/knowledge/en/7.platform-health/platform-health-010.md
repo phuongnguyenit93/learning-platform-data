@@ -1,4 +1,4 @@
-# Distinguishing Technical Health, Readiness to Serve, and Business Correctness
+# Technical health vs. traffic readiness vs. business correctness
 
 An order service returns `{"status":"UP"}` from Actuator. The load balancer keeps sending requests to the service. However, an order with a 10% discount calculates the wrong payable amount. All three observations can be true simultaneously because they answer **three different questions**.
 

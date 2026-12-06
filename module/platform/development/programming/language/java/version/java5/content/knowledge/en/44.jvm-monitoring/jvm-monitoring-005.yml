@@ -1,3 +1,3 @@
-menuLevel1: Giám sát JVM
-menuLevel2: GarbageCollectorMXBean và thời gian, số lần thu gom
-status: ''
+menuLevel1: JVM Monitoring and Management
+menuLevel2: GarbageCollectorMXBean and GC Counts and Timings
+status: TRANSLATE

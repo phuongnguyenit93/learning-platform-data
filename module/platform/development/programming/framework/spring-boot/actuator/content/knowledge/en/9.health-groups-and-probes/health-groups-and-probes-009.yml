@@ -1,3 +1,3 @@
-menuLevel1: Nhóm health và probe
-menuLevel2: Vì sao kiểm tra phụ thuộc ngoài cần được cân nhắc khác nhau cho liveness và readiness
+menuLevel1: Health Groups and Probes
+menuLevel2: Why external dependencies belong in readiness rather than liveness
 status: TRANSLATE

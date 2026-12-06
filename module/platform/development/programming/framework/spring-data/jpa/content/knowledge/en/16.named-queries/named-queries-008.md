@@ -1,4 +1,4 @@
-# Detecting Invalid Queries at Startup and at Runtime in Spring Data JPA
+# Detecting invalid queries at startup vs runtime
 
 ## 1. Why do query errors surface at two different times?
 

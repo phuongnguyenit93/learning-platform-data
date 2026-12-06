@@ -1,4 +1,4 @@
-# When to Use JPA and When to Choose Another Data Access Tool
+# When to use JPA vs alternative data-access tools
 
 ## 1. Starting from the Data Problem
 

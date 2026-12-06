@@ -1,4 +1,4 @@
-# Distinguishing Concurrency Limits from Time-Based Request Rate Limits
+# Concurrency Limits vs. Rate Limits Over Time
 
 > **Scope:** Spring Framework – concurrency, resource configuration section. This lesson explains two system protection mechanisms commonly confused with each other: **concurrency limit** (limiting how many operations are actively running at the same time) and **rate limit** (limiting how many requests are allowed to start within a time window). They measure different quantities, mitigate different risks, and often need to work together.
 

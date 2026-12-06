@@ -1,4 +1,4 @@
-# Choosing Direct Scheduling vs. Annotation Based on Needed Control
+# Programmatic Scheduling vs. Annotations Based on Control Needs
 
 > **Module:** Spring Framework – concurrency  
 > **Group:** TaskScheduler  

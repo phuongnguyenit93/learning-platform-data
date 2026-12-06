@@ -1,4 +1,4 @@
-# Configuring management.server.port and Network Bind Address
+# Configuring management.server.port and bind address
 
 ## 1. What Decisions Make Up Management Infrastructure?
 

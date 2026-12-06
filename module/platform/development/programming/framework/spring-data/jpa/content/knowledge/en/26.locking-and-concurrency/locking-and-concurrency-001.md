@@ -1,4 +1,4 @@
-# Lost Updates and the Need for Concurrency Control
+# Lost updates and the need for concurrency control
 
 ## Objectives
 

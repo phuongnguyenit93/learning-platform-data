@@ -1,4 +1,4 @@
-# Property Paths and Implicit Joins
+# Path expressions and implicit joins
 
 ## Objectives
 

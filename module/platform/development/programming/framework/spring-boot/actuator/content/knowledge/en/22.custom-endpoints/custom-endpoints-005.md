@@ -1,4 +1,4 @@
-# Mapping Parameters from the Path with @Selector
+# Binding path parameters with @Selector
 
 ## 1. Why Does an Endpoint Need a Selector?
 

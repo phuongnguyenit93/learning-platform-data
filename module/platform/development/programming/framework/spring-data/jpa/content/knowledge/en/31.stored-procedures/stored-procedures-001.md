@@ -1,4 +1,4 @@
-# When to Call a Stored Procedure from a JPA Application
+# When to invoke stored procedures from a JPA application
 
 A stored procedure is a program stored and executed inside the database. A Spring Data JPA application can invoke a procedure using Spring Data's `@Procedure`, Jakarta Persistence's `@NamedStoredProcedureQuery`, or the `StoredProcedureQuery` API via `EntityManager`.
 

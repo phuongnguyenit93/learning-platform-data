@@ -1,4 +1,4 @@
-# Impact of IDENTITY and SEQUENCE on Batching Capability
+# Repository methods that publish domain events and edge cases
 
 ## 1. JDBC batching in Spring Data JPA
 

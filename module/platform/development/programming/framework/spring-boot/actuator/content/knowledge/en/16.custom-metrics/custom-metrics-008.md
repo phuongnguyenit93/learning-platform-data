@@ -1,4 +1,4 @@
-# Encapsulating Shared Measurements with MeterBinder
+# Packaging reusable metric sets with MeterBinder
 
 ## 1. From Scattered Registration Calls to a Cohesive Metric Set
 

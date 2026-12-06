@@ -1,4 +1,4 @@
-# Limiting Results with Top, First, or Limit by Version
+# Limiting results with Top, First, or Limit across versions
 
 ## 1. Objectives
 

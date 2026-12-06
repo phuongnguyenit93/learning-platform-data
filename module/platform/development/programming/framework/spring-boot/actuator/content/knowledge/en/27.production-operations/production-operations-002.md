@@ -1,4 +1,4 @@
-# Designing Consistent Service, Instance, Environment, and Version Labels
+# Standardizing service, instance, environment, and version tags
 
 > Scope: operating Spring Boot Actuator 3.3.x with Micrometer; Prometheus is used to illustrate the metrics collection process. Java examples use APIs available in Java 21. The value conventions in this article are a concrete design for reference, not mandatory label names for every system.
 

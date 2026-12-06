@@ -1,3 +1,3 @@
-menuLevel1: Phân tích song song
-menuLevel2: Phân tích công việc–độ sâu cho tổng, quét tiền tố và chia để trị
-status: ''
+menuLevel1: Parallel Analysis
+menuLevel2: Work-span analysis for reductions, prefix sums, and divide-and-conquer
+status: TRANSLATE

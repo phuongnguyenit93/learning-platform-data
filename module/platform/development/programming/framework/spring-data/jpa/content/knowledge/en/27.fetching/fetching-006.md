@@ -1,4 +1,4 @@
-# Combining EntityGraph with the Right Query Methods in Spring Data JPA
+# Pairing EntityGraph with appropriate query methods
 
 In Spring Data JPA, a query method decides which entities are selected, while a fetch plan decides which associations are loaded along with those entities. If every association is left LAZY, the application can suffer from N+1 queries when reading many entities and accessing relationships. If EAGER is placed everywhere, queries that do not need related data may still over-fetch.
 

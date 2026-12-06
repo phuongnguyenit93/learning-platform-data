@@ -1,4 +1,4 @@
-# Monitoring Process, CPU, Uptime, and Open Files
+# Process, CPU usage, uptime, and open file-descriptor metrics
 
 ## 1. Identifying Exactly What Is Being Observed
 

@@ -1,4 +1,4 @@
-# Constructor Expressions for Returning DTOs in JPQL and Spring Data JPA
+# Constructor expressions for DTO projections
 
 A JPQL constructor expression lets a query instantiate a DTO directly from values retrieved from the database. Instead of loading an entire entity and manually copying each field into a DTO in Java, the query selects only the required attributes and invokes the result class's constructor.
 

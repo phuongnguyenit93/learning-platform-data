@@ -1,4 +1,4 @@
-# TABLE_PER_CLASS Strategy and Polymorphic Queries
+# TABLE_PER_CLASS strategy and polymorphic queries
 
 JPA supports three entity inheritance mapping strategies: **SINGLE_TABLE**, **JOINED**, and **TABLE_PER_CLASS**. With TABLE_PER_CLASS, each concrete entity class in the hierarchy has its own table. Attributes inherited from the superclass are repeated in each subclass's table.
 

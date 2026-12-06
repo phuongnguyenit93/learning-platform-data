@@ -1,4 +1,4 @@
-# Filtering, Renaming, or Denying Meters with MeterFilter
+# Filtering, renaming, and denying meters with MeterFilter
 
 ## 1. Why Is a Policy Layer Needed for Measurements?
 

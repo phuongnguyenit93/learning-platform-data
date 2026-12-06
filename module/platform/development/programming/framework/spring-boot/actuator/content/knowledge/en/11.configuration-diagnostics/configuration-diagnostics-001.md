@@ -1,4 +1,4 @@
-# Using the env Endpoint to Identify Configuration Sources and Precedence
+# Using the env endpoint to trace property sources and precedence
 
 ## 1. The problem to solve: the file was edited, yet the application still uses a different value
 

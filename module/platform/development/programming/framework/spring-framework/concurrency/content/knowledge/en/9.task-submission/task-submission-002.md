@@ -1,4 +1,4 @@
-# Submitting Runnable or Callable via submit() in Spring Framework
+# Submitting Runnable or Callable Tasks via submit()
 
 ## 1. Why Use submit() Instead of Calling execute() Alone?
 

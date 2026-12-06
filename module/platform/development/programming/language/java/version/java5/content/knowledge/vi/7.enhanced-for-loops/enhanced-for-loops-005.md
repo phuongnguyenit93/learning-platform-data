@@ -316,7 +316,7 @@ Giải thích thiết kế:
 - `new ArrayList<>(source)` tạo bản sao **cấu trúc danh sách**, tránh việc caller thêm/xóa phần tử ở collection nguồn làm thay đổi catalog.
 - `Collections.unmodifiableList(copy)` ngăn thay đổi cấu trúc danh sách qua view mà catalog giữ và trả iterator. Iterator của view này không cho xóa phần tử bằng `remove()`.
 - `iterator()` trả iterator của `elements`. Mỗi lời gọi lấy được iterator mới trên danh sách đã tạo.
-- `Catalog` **không cần implements Collection<E>`: chỉ dùng `Iterable<E>` vì hợp đồng công khai của nó là cho phép duyệt, không phải cung cấp toàn bộ API collection.
+- `Catalog` **không cần implements `Collection<E>`**: chỉ dùng `Iterable<E>` vì hợp đồng công khai của nó là cho phép duyệt, không phải cung cấp toàn bộ API collection.
 
 **Lưu ý về bất biến:** Bản sao chỉ tách **cấu trúc danh sách**. Nếu phần tử `E` là đối tượng mutable, đối tượng đó có thể thay đổi qua các tham chiếu khác. Vì vậy catalog không mặc nhiên bất biến sâu.
 

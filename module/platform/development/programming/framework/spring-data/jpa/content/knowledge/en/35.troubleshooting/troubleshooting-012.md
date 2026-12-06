@@ -1,4 +1,4 @@
-# Errors That Only Appear at Flush or Commit
+# Errors surfacing only at flush or commit time
 
 In JPA, calling `repository.save(entity)` does not mean all SQL statements have been sent to the database right on that line. Entities are normally managed inside a persistence context; Hibernate can defer INSERT or UPDATE statements until flush. Transactions also only commit after the business method finishes and the transaction manager executes the commit step.
 

@@ -1,4 +1,4 @@
-# Implementation Naming Conventions, Postfixes, and Scan Scope
+# Implementation naming conventions, suffixes, and component scanning
 
 ## 1. Why Does Spring Data Need Implementation Naming Conventions?
 

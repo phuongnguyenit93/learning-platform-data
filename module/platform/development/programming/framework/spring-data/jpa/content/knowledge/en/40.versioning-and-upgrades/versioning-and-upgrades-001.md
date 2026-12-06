@@ -1,4 +1,4 @@
-# Reading the Java, Spring Boot, Spring Data, and Hibernate Compatibility Matrix
+# Reading Java, Spring Boot, Spring Data, and Hibernate compatibility matrices
 
 ## Objective
 

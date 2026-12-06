@@ -1,4 +1,4 @@
-# Configuring TransactionManager and Linking to a Persistence Unit
+# Configuring TransactionManager and linking to a persistence unit
 
 Spring Data JPA participates properly in transactions only when Spring knows **which transaction manager controls which EntityManagerFactory**. With a single persistence unit, Spring Boot usually auto-configures this entire chain. When an application has multiple datasources or multiple persistence units, you must explicitly declare each triplet of repositories, EntityManagerFactory, and transaction manager so queries and transactions go to the right place.
 

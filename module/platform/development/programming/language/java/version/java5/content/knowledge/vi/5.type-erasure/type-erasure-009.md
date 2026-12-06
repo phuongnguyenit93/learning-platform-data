@@ -727,10 +727,10 @@ Một plugin trả về `Object response`. Nghiệp vụ yêu cầu danh sách *
 
 ## Tài liệu chuẩn để tham khảo
 
-- [Java Language Specification — `4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): quy tắc xóa kiểu trong generic.
-- [Java Language Specification — `4.7 Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): định nghĩa kiểu có thể được runtime biểu diễn đầy đủ.
-- [Java Language Specification — `15.20.2 Type Comparison Operator `instanceof`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): quy tắc kiểm tra và điều kiện kiểu.
-- [Java Language Specification — `14.30 Patterns](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.30): các pattern được sử dụng với `instanceof`.
+- [Java Language Specification — §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): quy tắc xóa kiểu trong generic.
+- [Java Language Specification — §4.7 Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): định nghĩa kiểu có thể được runtime biểu diễn đầy đủ.
+- [Java Language Specification — §15.20.2 Type Comparison Operator `instanceof`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.20.2): quy tắc kiểm tra và điều kiện kiểu.
+- [Java Language Specification — §14.30 Patterns](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.30): các pattern được sử dụng với `instanceof`.
 - [Java SE API — `Class.isInstance` và `Class.cast`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): kiểm tra kiểu bằng runtime class token.
 - [Oracle Java Tutorials — Non-Reifiable Types](https://docs.oracle.com/javase/tutorial/java/generics/nonReifiableVarargsType.html): phân biệt những kiểu không reifiable và các hệ quả trong Java generics.
 

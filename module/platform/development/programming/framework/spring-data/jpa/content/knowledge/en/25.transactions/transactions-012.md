@@ -1,4 +1,4 @@
-# TransactionTemplate: Programmatic Transaction Control
+# TransactionTemplate for programmatic transaction control
 
 In Spring Data JPA, a transaction groups multiple read/write operations into a single unit of work. If one step fails, changes within the transaction must roll back so data is not left in a half-finished state.
 

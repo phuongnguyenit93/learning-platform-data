@@ -1,4 +1,4 @@
-# Testing Reusable Specification Suites
+# Testing reusable Specification components
 
 ## Objectives
 

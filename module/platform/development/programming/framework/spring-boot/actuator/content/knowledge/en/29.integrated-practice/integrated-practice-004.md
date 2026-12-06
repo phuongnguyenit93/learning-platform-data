@@ -1,4 +1,4 @@
-# Add business metrics with bounded tags
+# Adding business metrics with bounded low-cardinality tags
 
 ## 1. What problem does this lab solve?
 

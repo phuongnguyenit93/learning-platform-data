@@ -1,4 +1,4 @@
-# Managing the start, scope, error, and stop Lifecycle
+# Managing the start, openScope, error, and stop lifecycle
 
 ## 1. Two Things to Manage: Measured Work and Active Scope
 

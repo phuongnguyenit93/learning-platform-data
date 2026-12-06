@@ -1,3 +1,3 @@
-menuLevel1: Thủ tục lưu trữ
-menuLevel2: Kiểm thử thủ tục trên đúng hệ quản trị mục tiêu
+menuLevel1: Stored Procedures
+menuLevel2: Testing stored procedures against the target DBMS
 status: TRANSLATE

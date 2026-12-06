@@ -1,4 +1,4 @@
-# Reading the SBOM Catalog, File Locations, and Configured Additional SBOMs
+# Serving Software Bills of Materials via the sbom endpoint
 
 ## 1. What Questions Does SBOM Help Answer?
 

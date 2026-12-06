@@ -1,4 +1,4 @@
-# Decoupling Request Acceptance Time from Work Completion Time
+# Decoupling Request Acceptance from Work Completion
 
 > **Module:** Spring Framework - concurrency · **Knowledge Group:** Overview  
 > **Focus:** Understand the difference between when a system accepts a request, when processing starts, and when the work actually finishes; choose the right way to organize asynchronous tasks in a Spring application.

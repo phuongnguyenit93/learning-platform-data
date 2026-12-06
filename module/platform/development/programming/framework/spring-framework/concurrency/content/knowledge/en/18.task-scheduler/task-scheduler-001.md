@@ -1,4 +1,4 @@
-# `TaskScheduler` Represents Scheduling Decoupled from the Execution Environment
+# TaskScheduler as Scheduling Abstraction Decoupled from Execution
 
 **Module:** Spring Framework - concurrency  
 **Group:** TaskScheduler  

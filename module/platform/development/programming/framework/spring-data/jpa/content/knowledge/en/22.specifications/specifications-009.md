@@ -1,4 +1,4 @@
-# Pagination, Sorting, and Fluent Queries with Spring Data JPA Specifications
+# Pagination, sorting, and fluent queries where supported
 
 ## 1. Objective: Flexible Querying Without Over-Fetching Data
 

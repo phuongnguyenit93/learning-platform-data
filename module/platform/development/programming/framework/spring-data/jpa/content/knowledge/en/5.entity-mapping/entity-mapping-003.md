@@ -1,4 +1,4 @@
-# Choosing Field or Property Access with @Access
+# Field vs property access with @Access
 
 ## Objectives
 

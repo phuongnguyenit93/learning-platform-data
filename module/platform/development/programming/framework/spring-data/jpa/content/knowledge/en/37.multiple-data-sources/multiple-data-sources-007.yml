@@ -1,3 +1,3 @@
-menuLevel1: Nhiều nguồn dữ liệu
-menuLevel2: Định tuyến đọc-ghi, độ trễ bản sao và nhất quán sau ghi
+menuLevel1: Multiple DataSources and Multi-Tenancy
+menuLevel2: Read-write routing, replication lag, and read-your-writes consistency
 status: TRANSLATE

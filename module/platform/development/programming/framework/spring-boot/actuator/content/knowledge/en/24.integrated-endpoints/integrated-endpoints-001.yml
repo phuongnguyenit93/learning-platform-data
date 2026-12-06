@@ -1,3 +1,3 @@
-menuLevel1: Endpoint tích hợp
-menuLevel2: Khám phá cache bằng endpoint caches và phạm vi thao tác xóa cache
+menuLevel1: Built-In Operational Endpoints
+menuLevel2: Inspecting and evicting caches via the caches endpoint
 status: TRANSLATE

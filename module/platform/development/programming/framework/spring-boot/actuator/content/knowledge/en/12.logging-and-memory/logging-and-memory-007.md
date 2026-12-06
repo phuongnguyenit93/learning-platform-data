@@ -1,4 +1,4 @@
-# Creating Heap Dumps and Verifying JVM-Compatible Formats
+# Capturing heapdump and verifying JVM format compatibility
 
 ## 1. What Does a Heap Dump Tell You?
 

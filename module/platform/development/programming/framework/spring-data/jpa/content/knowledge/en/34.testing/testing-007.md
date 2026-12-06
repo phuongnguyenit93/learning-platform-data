@@ -1,4 +1,4 @@
-# Differences Between H2 and Production DBMSs and the Risk of Misleading Results
+# H2 vs production DBMS differences and false-positive risks
 
 H2 is a lightweight Java database commonly used in Spring Data JPA tests because it starts quickly and can run in memory. However, a green test on H2 only proves the tested behavior in an H2 environment. It does not prove by itself that SQL statements, data types, transactions, concurrent locking, migrations, or performance will behave identically on PostgreSQL, MySQL, Oracle, or the deployed DBMS.
 

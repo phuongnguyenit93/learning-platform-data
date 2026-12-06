@@ -1,3 +1,3 @@
-menuLevel1: Annotation lúc chạy
-menuLevel2: Điều kiện lưu giữ để đọc annotation bằng reflection
-status: ''
+menuLevel1: Runtime Annotations
+menuLevel2: Retention Requirements for Reflective Annotation Access
+status: TRANSLATE

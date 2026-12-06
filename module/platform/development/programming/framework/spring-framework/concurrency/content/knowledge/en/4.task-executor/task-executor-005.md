@@ -1,4 +1,4 @@
-# Injecting an Executor via Interface to Decouple From Implementation in Spring
+# Injecting Executors by Interface to Decouple Implementations
 
 ## 1. The Problem: Business Logic Needs to Submit Tasks, Not Manage Thread Pools
 

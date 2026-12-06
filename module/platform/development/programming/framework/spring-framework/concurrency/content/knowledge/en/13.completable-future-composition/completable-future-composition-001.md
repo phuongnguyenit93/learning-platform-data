@@ -1,4 +1,4 @@
-# thenApply() Transforms Results and thenCompose() Chains Dependent Work
+# Transforming Results with thenApply() and Chaining with thenCompose()
 
 > **Module:** Spring Framework – concurrency  
 > **Group:** CompletableFuture Composition  

@@ -1,4 +1,4 @@
-# The Relationship Between TaskExecutor, @Async, TaskScheduler, and @Scheduled in Spring Framework
+# Relationship Among TaskExecutor, @Async, TaskScheduler, and @Scheduled
 
 ## 1. The Big Picture: Task Execution vs. Deciding When to Run
 

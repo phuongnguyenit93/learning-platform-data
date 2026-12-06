@@ -1,4 +1,4 @@
-# Where Should Repositories Live in a Layered Spring Data JPA Application?
+# Where Repositories belong in layered architecture
 
 A Repository belongs to the data access boundary: it provides operations to save, find, update, and delete data for the business layer. The specific placement of the Repository interface depends on the architecture the application chooses.
 

@@ -1,3 +1,3 @@
-menuLevel1: Ánh xạ Entity
-menuLevel2: Phân biệt ràng buộc ánh xạ, Bean Validation và ràng buộc cơ sở dữ liệu
+menuLevel1: Entity Mapping
+menuLevel2: Mapping constraints vs Bean Validation vs database constraints
 status: TRANSLATE

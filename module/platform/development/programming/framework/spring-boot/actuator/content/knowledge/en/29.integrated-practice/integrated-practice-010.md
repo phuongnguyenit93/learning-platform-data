@@ -1,4 +1,4 @@
-# Finalize an operational configuration with signal reading and incident response guides
+# Finalizing production config with telemetry and incident runbooks
 
 ## 1. Operational configuration must support decisions
 

@@ -1,4 +1,4 @@
-# Precedence Order Between Exclude, Include, and Enabled State
+# Precedence among exclude, include, and enabled flags
 
 ## 1. Understanding the Three Decisions Before Reading Configuration
 

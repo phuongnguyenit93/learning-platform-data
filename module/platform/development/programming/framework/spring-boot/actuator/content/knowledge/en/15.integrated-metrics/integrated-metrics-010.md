@@ -1,4 +1,4 @@
-# Observing Spring Data Repository Calls via the Supported Mechanism
+# Spring Data repository metrics where supported
 
 ## 1. What Are We Observing?
 

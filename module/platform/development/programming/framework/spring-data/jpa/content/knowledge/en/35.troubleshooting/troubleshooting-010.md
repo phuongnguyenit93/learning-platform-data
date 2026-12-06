@@ -1,4 +1,4 @@
-# Optimistic Locking, Pessimistic Locking, and Deadlock Errors
+# Optimistic lock, pessimistic lock, and deadlock errors
 
 When multiple requests read and update the same data concurrently, the application must control contention to avoid overwriting each other's changes or holding resources too long. Spring Data JPA builds on JPA and database locking mechanisms to support two main strategies:
 

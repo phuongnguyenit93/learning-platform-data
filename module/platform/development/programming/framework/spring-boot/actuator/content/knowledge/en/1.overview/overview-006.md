@@ -1,4 +1,4 @@
-# Distinguishing Management Endpoints from Business APIs
+# Distinguishing management endpoints from business APIs
 
 ## 1. Two Different Needs in the Same Application
 

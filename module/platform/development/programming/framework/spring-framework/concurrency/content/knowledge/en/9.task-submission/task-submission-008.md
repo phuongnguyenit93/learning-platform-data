@@ -1,4 +1,4 @@
-# Do Not Equate an Accepted Task with a Completed Business Operation
+# Task Acceptance Does Not Equal Business Completion
 
 A Spring application receives a request to generate a report, send an email, or process an order, then calls `executor.execute(task)` or an `@Async` method. The submission call returns without throwing an error. **Can you immediately return "processed successfully" to the customer?** No. At that point, the system usually only knows **the executor accepted the task**, not whether a worker has run it, finished processing, persisted data successfully, or reached the final business state.
 

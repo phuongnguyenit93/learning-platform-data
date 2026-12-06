@@ -1,124 +1,124 @@
 menu:
-- title: Tổng quan
+- title: Overview
   slug: overview
   index: 0
-- title: Khởi tạo
+- title: Getting Started
   slug: bootstrap
   index: 1
-- title: Hạ tầng JPA
+- title: JPA Infrastructure
   slug: jpa-infrastructure
   index: 2
-- title: Repository
+- title: Repositories
   slug: repositories
   index: 3
-- title: Ánh xạ Entity
+- title: Entity Mapping
   slug: entity-mapping
   index: 4
-- title: Khóa định danh
+- title: Identifiers and Keys
   slug: identifiers
   index: 5
-- title: Kiểu giá trị
+- title: Value Types and Converters
   slug: value-types
   index: 6
-- title: Quan hệ đơn
+- title: Single-Valued Associations
   slug: singular-relationships
   index: 7
-- title: Quan hệ tập hợp
+- title: Collection Associations
   slug: collection-relationships
   index: 8
-- title: Kế thừa
+- title: Inheritance Mapping
   slug: inheritance
   index: 9
-- title: Vòng đời Entity
+- title: Entity Lifecycle
   slug: entity-lifecycle
   index: 10
-- title: Thao tác CRUD
+- title: CRUD Operations
   slug: crud-operations
   index: 11
-- title: Truy vấn theo tên
+- title: Derived Query Methods
   slug: derived-queries
   index: 12
 - title: JPQL
   slug: jpql
   index: 13
-- title: SQL thuần
+- title: Native SQL Queries
   slug: native-sql
   index: 14
-- title: Truy vấn đặt tên
+- title: Named Queries
   slug: named-queries
   index: 15
-- title: Tham số và kết quả
+- title: Parameters and Return Types
   slug: parameters-and-results
   index: 16
-- title: Projection và DTO
+- title: Projections and DTOs
   slug: projections-and-dtos
   index: 17
-- title: Sắp xếp và phân trang
+- title: Sorting and Pagination
   slug: sorting-and-pagination
   index: 18
-- title: Cuộn và luồng
+- title: Scrolling and Streaming
   slug: scrolling-and-streams
   index: 19
 - title: Query by Example
   slug: query-by-example
   index: 20
-- title: Specification
+- title: Specifications
   slug: specifications
   index: 21
 - title: Querydsl
   slug: querydsl
   index: 22
-- title: Repository tùy biến
+- title: Custom Repositories
   slug: custom-repositories
   index: 23
-- title: Giao dịch
+- title: Transactions
   slug: transactions
   index: 24
-- title: Khóa và đồng thời
+- title: Locking and Concurrency
   slug: locking-and-concurrency
   index: 25
-- title: Tải dữ liệu
+- title: Fetching and N+1 Prevention
   slug: fetching
   index: 26
-- title: Thao tác hàng loạt
+- title: Batch and Bulk Operations
   slug: bulk-operations
   index: 27
 - title: Auditing
   slug: auditing
   index: 28
-- title: Sự kiện
+- title: Domain Events
   slug: events
   index: 29
-- title: Thủ tục lưu trữ
+- title: Stored Procedures
   slug: stored-procedures
   index: 30
-- title: Bộ nhớ đệm
+- title: Caching
   slug: caching
   index: 31
-- title: Hiệu năng
+- title: Performance Tuning
   slug: performance
   index: 32
-- title: Kiểm thử
+- title: Testing
   slug: testing
   index: 33
-- title: Chẩn đoán lỗi
+- title: Troubleshooting and Diagnostics
   slug: troubleshooting
   index: 34
-- title: Schema và triển khai
+- title: Schema Management and Deployment
   slug: schema-and-deployment
   index: 35
-- title: Nhiều nguồn dữ liệu
+- title: Multiple DataSources and Multi-Tenancy
   slug: multiple-data-sources
   index: 36
-- title: Thiết kế ứng dụng
+- title: Application Architecture
   slug: application-design
   index: 37
-- title: Mở rộng Hibernate
+- title: Hibernate Extensions
   slug: hibernate-extensions
   index: 38
-- title: Phiên bản và nâng cấp
+- title: Versions and Upgrades
   slug: versioning-and-upgrades
   index: 39
-- title: Thực hành tổng hợp
+- title: Comprehensive Practice
   slug: comprehensive-practice
   index: 40

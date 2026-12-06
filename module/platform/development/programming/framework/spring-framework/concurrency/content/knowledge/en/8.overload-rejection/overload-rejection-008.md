@@ -1,4 +1,4 @@
-# Do Not Retry Immediately and Worsen Overload
+# Avoiding Immediate Resubmission Loops That Worsen Overload
 
 > **Module:** Spring Framework – concurrency  
 > **Parent topic:** Overload and Rejection  

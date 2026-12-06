@@ -1,4 +1,4 @@
-# Bulk DML and Limitations of Callbacks, Cascades, and Versioning in Spring Data JPA
+# Bulk DML and callback, cascade, and version limitations
 
 Bulk DML (bulk data manipulation) is an `UPDATE` or `DELETE` operation that acts directly on a set of records in the database using a single statement. In Spring Data JPA, we typically use `@Modifying` combined with `@Query`, or methods such as `deleteAllInBatch()`. This reduces loading individual entities into memory and fits bulk status updates, cleaning up old data, or maintenance tasks.
 

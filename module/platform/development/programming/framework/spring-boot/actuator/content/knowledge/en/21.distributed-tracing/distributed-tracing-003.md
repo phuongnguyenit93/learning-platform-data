@@ -1,4 +1,4 @@
-# Choosing the OpenTelemetry or Brave Bridge and Compatible Exporters
+# Choosing OpenTelemetry vs. Brave bridges and compatible exporters
 
 ## 1. Which Components Need to Be Chosen?
 

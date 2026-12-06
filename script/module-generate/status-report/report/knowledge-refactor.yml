@@ -3,7 +3,7 @@ refactorKnowledge:
   SERVICE_NAME: JAVA_VERSION_JAVA5
   batch: 1
   previousStep: '4'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: FULL
   totalFiles: 571
   blankFiles: 571
@@ -13,7 +13,7 @@ refactorKnowledge:
   SERVICE_NAME: COMPUTER_SCIENCE_MATHEMATICAL_FOUNDATIONS
   batch: 1
   previousStep: '3'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: FULL
   totalFiles: 443
   blankFiles: 443
@@ -23,7 +23,7 @@ refactorKnowledge:
   SERVICE_NAME: COMPUTER_SCIENCE_ALGORITHM_ANALYSIS
   batch: 1
   previousStep: '3'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: FULL
   totalFiles: 400
   blankFiles: 400
@@ -33,7 +33,7 @@ refactorKnowledge:
   SERVICE_NAME: SECURITY_TOKEN_SECURITY_OPAQUE_TOKEN
   batch: 1
   previousStep: '4'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: FULL
   totalFiles: 477
   blankFiles: 477
@@ -53,7 +53,7 @@ refactorKnowledge:
   SERVICE_NAME: SPRING_DATA_JPA
   batch: 1
   previousStep: '6'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: PARTIAL (<10k chars OR <300 lines on vi)
   totalFiles: 424
   blankFiles: 38
@@ -165,7 +165,7 @@ refactorKnowledge:
   SERVICE_NAME: SPRING_CONCURRENCY
   batch: 2
   previousStep: '6'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: PARTIAL (<10k chars OR <300 lines on vi)
   totalFiles: 166
   blankFiles: 7
@@ -182,7 +182,7 @@ refactorKnowledge:
   SERVICE_NAME: SPRING_BOOT_ACTUATOR
   batch: 2
   previousStep: '3'
-  CURRENT_STEP: '3'
+  CURRENT_STEP: '6'
   scope: PARTIAL (<10k chars OR <300 lines on vi)
   totalFiles: 293
   blankFiles: 39

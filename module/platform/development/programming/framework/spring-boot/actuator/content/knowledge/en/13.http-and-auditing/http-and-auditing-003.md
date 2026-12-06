@@ -1,4 +1,4 @@
-# Using `InMemoryHttpExchangeRepository` for Bounded Diagnostics
+# Using InMemoryHttpExchangeRepository for bounded diagnostics
 
 ## 1. A small observation window in memory
 

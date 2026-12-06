@@ -1,4 +1,4 @@
-# Designing Repository Fragments and Implementation Classes in Spring Data JPA
+# Designing Repository fragments and implementation classes
 
 Spring Data JPA lets you extend repositories by composing interfaces and implementations into a complete repository. The modern extension mechanism is **repository fragments**: each fragment defines a group of behaviors, and an implementation class provides the concrete logic. The main repository extends the fragment alongside `JpaRepository`, and Spring Data automatically generates a proxy combining those parts.
 

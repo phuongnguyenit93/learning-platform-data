@@ -1,4 +1,4 @@
-# The Role of Querydsl and Choosing It Over Specification
+# Role of Querydsl and choosing between Querydsl and Specification
 
 Querydsl and Spring Data JPA Specification both help build dynamic queries from multiple search criteria. The difference lies in how the query is expressed: Querydsl provides a type-safe DSL with Q classes generated from Entities, whereas Specification uses the JPA Criteria API to create composable predicates.
 

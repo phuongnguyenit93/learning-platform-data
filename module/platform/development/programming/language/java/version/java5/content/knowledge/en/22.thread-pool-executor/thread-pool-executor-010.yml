@@ -1,3 +1,3 @@
 menuLevel1: ThreadPoolExecutor
-menuLevel2: Giới hạn tài nguyên và kiểm soát tốc độ nhận việc
-status: ''
+menuLevel2: Resource Limits and Backpressure Control
+status: TRANSLATE

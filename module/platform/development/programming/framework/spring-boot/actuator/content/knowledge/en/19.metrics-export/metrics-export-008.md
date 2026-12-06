@@ -1,4 +1,4 @@
-# Controlling Connection Failures, Data Loss, and Cost During Monitoring Outages
+# Managing network failures, backpressure, and drop behavior
 
 ## 1. Understanding the Incident: The App Keeps Running, Yet Visibility Can Be Lost
 

@@ -1,4 +1,4 @@
-# Exposing Probes on the Main Port with /livez, /readyz, or additional-path
+# Exposing probes on the main port via /livez, /readyz, or additional-path
 
 ## 1. Why Does the Probe Port Matter?
 

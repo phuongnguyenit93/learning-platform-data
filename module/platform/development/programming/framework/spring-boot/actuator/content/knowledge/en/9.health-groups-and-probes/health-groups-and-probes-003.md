@@ -1,4 +1,4 @@
-# Customizing Details, Roles, Status Order, and HTTP Status per Group
+# Customizing details, roles, status order, and HTTP mapping per group
 
 ## 1. What Questions Should a Health Group Answer?
 

@@ -1,4 +1,4 @@
-# Declaring @EnableAsync in a Configuration Class
+# Declaring @EnableAsync on Configuration Classes
 
 ## 1. Lesson Objectives
 

@@ -1,3 +1,3 @@
 menuLevel1: ThreadPoolExecutor
-menuLevel2: AbortPolicy, CallerRunsPolicy và các chính sách loại bỏ
-status: ''
+menuLevel2: AbortPolicy, CallerRunsPolicy, and Discard Policies
+status: TRANSLATE

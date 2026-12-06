@@ -1,4 +1,4 @@
-# Entities, Tables, Identifiers, Repositories, and Transactions in a Single Model
+# Execution flow from Repository call to SQL statement and returned result
 
 Spring Data JPA connects the Java object model with relational data in a database. To understand how the components work together, we use one running example: managing books. A book is represented by the **Book** entity, stored as a row in the **books** table. The **id** field is the primary key; **BookRepository** provides query and storage operations; **BookService** defines a business transaction that may span multiple repository operations.
 

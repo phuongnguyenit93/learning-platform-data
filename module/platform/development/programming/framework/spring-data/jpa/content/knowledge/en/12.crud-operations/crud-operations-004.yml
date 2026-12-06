@@ -1,3 +1,3 @@
-menuLevel1: Thao tác CRUD
-menuLevel2: saveAll và sự khác biệt với câu lệnh chèn theo lô
+menuLevel1: CRUD Operations
+menuLevel2: saveAll and how it differs from JDBC batch inserts
 status: TRANSLATE

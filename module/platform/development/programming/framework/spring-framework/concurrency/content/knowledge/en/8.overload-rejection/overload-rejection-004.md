@@ -1,4 +1,4 @@
-# CallerRunsPolicy Shifts Work to the Calling Thread and Alters Latency
+# CallerRunsPolicy Running on the Caller Thread and Latency Effects
 
 In Spring applications, `ThreadPoolTaskExecutor` typically uses a group of worker threads to process background work. However, when the pool is busy and the queue is full, a new task can be rejected. `java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy` is a strategy for handling that situation: **if the executor has not shut down, the thread calling `execute()` executes the rejected task itself**.
 

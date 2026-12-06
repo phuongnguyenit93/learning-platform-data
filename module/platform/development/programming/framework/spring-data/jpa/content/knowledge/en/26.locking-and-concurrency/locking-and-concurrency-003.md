@@ -1,4 +1,4 @@
-# Handling OptimisticLockException and Update Conflicts in Spring Data JPA
+# Handling OptimisticLockException and update conflicts
 
 When two requests read the same entity and update it nearly simultaneously, the later write can accidentally overwrite the data the earlier request just saved. This is a lost update. Spring Data JPA and JPA providers support optimistic locking to detect this situation using a `@Version` attribute.
 

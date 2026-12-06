@@ -1,4 +1,4 @@
-# Testing Procedures on the Exact Target DBMS
+# Testing stored procedures against the target DBMS
 
 ## 1. Why test on the exact DBMS?
 

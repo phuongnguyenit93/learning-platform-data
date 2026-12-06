@@ -1,4 +1,4 @@
-# Transactions Across Threads, `@Async`, and `EntityManager` Scope
+# Transactions across threads, @Async, and EntityManager scope
 
 ## 1. Objectives and context
 

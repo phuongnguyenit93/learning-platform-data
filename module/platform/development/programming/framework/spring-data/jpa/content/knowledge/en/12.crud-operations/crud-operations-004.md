@@ -1,4 +1,4 @@
-# saveAll and How It Differs from Batch Insert Statements
+# saveAll and how it differs from JDBC batch inserts
 
 ## 1. Three Frequently Confused Concepts
 

@@ -1,4 +1,4 @@
-# Simulating Failing External Dependencies, Probe State Transitions, and Interrupted Exporters
+# Simulating dependency outages, probe flips, and exporter failures
 
 ## 1. Three Failure Paths to Distinguish
 

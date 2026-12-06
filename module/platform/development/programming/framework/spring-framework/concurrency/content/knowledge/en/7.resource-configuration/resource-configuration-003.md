@@ -1,4 +1,4 @@
-# Limiting by Database Connections or Target Service Capacity
+# Bounding Concurrency by Database Connections or Downstream Limits
 
 ## 1. Why Limit Concurrent Work by Target Resource Capacity?
 

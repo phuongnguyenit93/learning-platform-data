@@ -1,4 +1,4 @@
-# Choosing Entity Inheritance or Object Composition
+# Choosing Entity inheritance vs composition
 
 ## Objectives
 

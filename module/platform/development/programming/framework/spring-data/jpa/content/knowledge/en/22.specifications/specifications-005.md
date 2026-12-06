@@ -1,4 +1,4 @@
-# Combining Conditions with and, or, not, and Logical Grouping
+# Combining predicates with and, or, not, and logical grouping
 
 ## Objectives
 

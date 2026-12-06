@@ -1,4 +1,4 @@
-# exceptionally(), handle(), and whenComplete() in CompletableFuture and Spring @Async
+# Recovering and Observing with exceptionally(), handle(), and whenComplete()
 
 When writing concurrent programs with Spring Framework, an `@Async` method can return `CompletableFuture<T>` so the caller can receive the result later or chain processing steps. However, tasks can fail: a database query fails, an external service times out, parameters are invalid, or a callback in the pipeline throws an exception itself. Three APIs—**`exceptionally()`**, **`handle()`**, and **`whenComplete()`**—address three distinct needs: **error recovery**, **transforming outcomes regardless of success or failure**, and **observing results while preserving completion state**.
 

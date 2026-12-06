@@ -1,4 +1,4 @@
-# Measuring Hits, Misses, and Testing Correctness When Caching Is Enabled
+# Measuring hit/miss rates and testing correctness with caching enabled
 
 When enabling caching for a Spring Data JPA application, merely seeing faster responses on a few calls is not enough to conclude that caching works properly. You need to measure cache hits and misses, identify which database queries are actually avoided, monitor evictions/expirations, and test that data remains accurate after creates, updates, deletes, or rollbacks.
 

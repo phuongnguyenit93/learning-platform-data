@@ -1,4 +1,4 @@
-# Synchronizing Both Sides of a Relationship with Business Methods
+# Synchronizing bidirectional associations via helper methods
 
 ## Objectives
 

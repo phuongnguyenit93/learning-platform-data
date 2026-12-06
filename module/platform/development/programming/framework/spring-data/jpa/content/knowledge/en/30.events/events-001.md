@@ -1,4 +1,4 @@
-# Publishing Events from Aggregates with @DomainEvents
+# Publishing events from aggregates with @DomainEvents
 
 In Domain-Driven Design (DDD), an aggregate root is the entry point for changing the state of an aggregate. When a meaningful business state change occurs, the aggregate can record a domain event, such as `OrderConfirmed` or `PaymentReceived`. Spring Data provides `@DomainEvents` to automatically publish recorded events when the application invokes supported repository methods.
 

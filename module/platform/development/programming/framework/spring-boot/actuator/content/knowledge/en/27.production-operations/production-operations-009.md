@@ -1,4 +1,4 @@
-# Monitoring Data Collection Capability and Identifying Blind Spots of a Separate Management Port
+# Monitoring scrape health and blind spots of separate management ports
 
 ## 1. Two Questions That Must Not Be Merged into One
 

@@ -620,7 +620,7 @@ Trước khi đưa checked wrapper vào code:
 - [Java SE 25 API — `java.util.Collections`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html): các phương thức `checkedCollection`, `checkedList`, `checkedSet`, `checkedQueue`, `checkedMap` và các biến thể.
 - [Java SE 25 API — `Collection`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html): hợp đồng thao tác thêm, xóa và view của collection.
 - [Java SE 25 API — `Map`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): hợp đồng key, value, entry và các view.
-- [Java Language Specification `4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): lý do tham số generic không được giữ đầy đủ như kiểu runtime.
-- [Java Language Specification `4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): giới hạn của kiểu có thể kiểm tra ở runtime.
+- [Java Language Specification 4.6 — Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): lý do tham số generic không được giữ đầy đủ như kiểu runtime.
+- [Java Language Specification 4.7 — Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.7): giới hạn của kiểu có thể kiểm tra ở runtime.
 
 **Ghi nhớ:** `Collections.checked...` tạo view có kiểm tra kiểu động cho các thao tác ghi **đi qua wrapper**. Nó hữu ích khi kết nối code generic hiện đại với raw/legacy API. Wrapper không sao chép, không làm sạch dữ liệu cũ, không chặn alias ghi trực tiếp vào backing và không kiểm tra sâu generic arguments đã bị erasure. Hãy giữ generic compile-time, đặt checked wrapper đúng ranh giới và quản lý ownership của collection nền.

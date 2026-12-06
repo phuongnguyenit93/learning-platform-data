@@ -1,4 +1,4 @@
-# ThreadPoolTaskScheduler Based on ScheduledExecutorService
+# ThreadPoolTaskScheduler Backed by ScheduledExecutorService
 
 ## 1. Overview and Objectives
 

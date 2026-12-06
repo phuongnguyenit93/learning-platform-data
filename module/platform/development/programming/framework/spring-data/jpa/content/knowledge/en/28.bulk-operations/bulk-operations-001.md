@@ -1,4 +1,4 @@
-# Distinguishing `saveAll`, JDBC batching, and bulk DML
+# Distinguishing saveAll, JDBC batching, and bulk DML
 
 When you need to write or update thousands of records with Spring Data JPA, three concepts are often confused: `saveAll()`, JDBC batching, and bulk DML. They solve different problems:
 

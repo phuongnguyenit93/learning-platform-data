@@ -1,4 +1,4 @@
-# Distinguishing Synchronous, Asynchronous, Parallel, and Scheduling in Spring Framework
+# Synchronous, Asynchronous, Parallel Execution, and Scheduling
 
 The four terms **synchronous**, **asynchronous**, **parallel**, and **scheduling** often appear together when building Spring applications, yet they answer **four different questions**. Confusing them easily leads to API designs that cause unnecessary waiting, misconfigured thread pools, duplicate job runs, or assumptions that a task has already completed when it has only been placed into a queue.
 

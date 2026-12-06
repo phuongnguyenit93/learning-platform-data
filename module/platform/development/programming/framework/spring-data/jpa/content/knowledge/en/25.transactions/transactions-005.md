@@ -1,4 +1,4 @@
-# Propagation REQUIRED, REQUIRES_NEW, and NESTED Limitations with JPA
+# Propagation REQUIRED, REQUIRES_NEW, and NESTED limits in JPA
 
 ## 1. Objectives and context
 

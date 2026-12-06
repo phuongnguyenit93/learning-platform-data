@@ -1,4 +1,4 @@
-# Audit Values for Background Data Imports or Scheduled Tasks
+# Audit values during background imports or scheduled jobs
 
 Spring Data JPA Auditing automatically records certain entity metadata during persistence lifecycles, typically including creation time, update time, creator, and last modifier. For web requests, user identity can be obtained from the security context. However, when data is imported from files, synchronized from external systems, executed on a schedule, or processed by background workers, there is usually no logged-in user.
 

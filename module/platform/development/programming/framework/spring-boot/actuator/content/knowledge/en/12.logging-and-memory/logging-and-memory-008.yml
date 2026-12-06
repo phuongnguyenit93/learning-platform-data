@@ -1,3 +1,3 @@
-menuLevel1: Log và bộ nhớ
-menuLevel2: Đánh giá chi phí CPU, bộ nhớ, dung lượng đĩa và thời gian tạo dump
+menuLevel1: Logging and Runtime Dumps
+menuLevel2: Assessing CPU, memory, disk, and pause overhead of dumps
 status: TRANSLATE

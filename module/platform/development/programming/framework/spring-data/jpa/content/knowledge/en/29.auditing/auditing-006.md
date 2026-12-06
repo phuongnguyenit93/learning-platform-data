@@ -1,4 +1,4 @@
-# DateTimeProvider, Time Zones, and a Testable Clock
+# DateTimeProvider, time zones, and testable clocks
 
 ## 1. What Problem Does DateTimeProvider Solve?
 

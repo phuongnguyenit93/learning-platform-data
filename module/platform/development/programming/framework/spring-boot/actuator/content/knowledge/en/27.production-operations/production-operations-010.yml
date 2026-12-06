@@ -1,3 +1,3 @@
-menuLevel1: Vận hành production
-menuLevel2: Rà soát thay đổi endpoint, cấu hình và thư viện khi nâng cấp Spring Boot
+menuLevel1: Production Operations
+menuLevel2: Auditing endpoint, property, and library changes on Boot upgrades
 status: TRANSLATE

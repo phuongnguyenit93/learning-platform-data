@@ -614,10 +614,10 @@ var second = new IntegerNumbers().values();
 
 ## 14. Tài liệu đối chiếu
 
-- [Java Language Specification — `8.4.5 Method Result](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.5): khái niệm return-type-substitutability và covariant return.
-- [Java Language Specification — `8.4.8.3 Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): điều kiện kiểu trả về khi override.
-- [Java Language Specification — `15.12.2.6 Method Invocation Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2.6): xác định kiểu biểu thức lời gọi ở thời điểm biên dịch.
-- [Java Language Specification — `15.12.4.4 Locate Method to Invoke](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.4): lựa chọn method instance ở thời gian chạy.
+- [Java Language Specification — 8.4.5 Method Result](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.5): khái niệm return-type-substitutability và covariant return.
+- [Java Language Specification — 8.4.8.3 Requirements in Overriding and Hiding](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3): điều kiện kiểu trả về khi override.
+- [Java Language Specification — 15.12.2.6 Method Invocation Type](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.2.6): xác định kiểu biểu thức lời gọi ở thời điểm biên dịch.
+- [Java Language Specification — 15.12.4.4 Locate Method to Invoke](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12.4.4): lựa chọn method instance ở thời gian chạy.
 - [Java SE 25 API — java.lang.reflect.Method](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `isBridge()`, `isSynthetic()` và các phương thức phản chiếu.
 
 **Ghi nhớ:** Covariant return cho phép phương thức override trả về kiểu tham chiếu cụ thể hơn. **Kiểu tĩnh tại nơi gọi** được compiler xác định từ receiver và khai báo method có thể nhìn thấy; **implementation được thực thi** dựa trên kiểu runtime của receiver. Một đối tượng trả về thực sự thuộc lớp con không khiến biểu thức đã biên dịch tự có kiểu tĩnh của lớp con.

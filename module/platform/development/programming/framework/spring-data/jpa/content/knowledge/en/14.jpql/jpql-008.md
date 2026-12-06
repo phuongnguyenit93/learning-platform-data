@@ -1,4 +1,4 @@
-# Subqueries, EXISTS, and Correlated Conditions
+# Subqueries, EXISTS, and correlated predicates
 
 JPQL allows placing a subquery inside the condition of an outer query. Subqueries are commonly used to check for the existence of related data, compare against an aggregate value, or filter Entities by a set of IDs produced by another query.
 

@@ -1,4 +1,4 @@
-# Pagination, Sorting, and Controlling Count Queries with Querydsl
+# Pagination, sorting, and count-query control with Querydsl
 
 Querydsl lets you build dynamic queries with sorting and pagination while preserving the data types of Entity properties. In Spring Data JPA, there are two main levels of usage:
 

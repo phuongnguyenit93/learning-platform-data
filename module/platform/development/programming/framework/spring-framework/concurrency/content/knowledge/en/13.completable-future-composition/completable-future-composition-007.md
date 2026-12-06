@@ -1,4 +1,4 @@
-# Steps Without the Async Suffix May Run on the Completion Thread
+# Why Non-Async Stages May Run on the Completing Thread
 
 In Java 17+ and Spring Framework, `CompletableFuture` lets you compose processing steps with `thenApply`, `thenCompose`, `thenAccept`, `whenComplete`, `handle`, `thenCombine`, and more. A very common misconception is: "Since I used `CompletableFuture`, every callback runs on a background thread," or "a callback chained after an `@Async` method will always use the exact executor declared on `@Async`."
 

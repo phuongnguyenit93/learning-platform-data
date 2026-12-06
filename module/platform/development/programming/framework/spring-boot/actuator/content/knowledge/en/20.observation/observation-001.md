@@ -1,4 +1,4 @@
-# How Observation Connects Metrics and Traces
+# How Micrometer Observation unifies metrics and tracing
 
 ## 1. One Observation Point, Two Perspectives on the Same Activity
 

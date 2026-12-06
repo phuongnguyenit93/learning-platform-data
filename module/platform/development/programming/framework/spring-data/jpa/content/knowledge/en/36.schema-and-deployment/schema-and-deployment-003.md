@@ -1,4 +1,4 @@
-# Managing Changes with Flyway or Liquibase
+# Managing schema changes with Flyway or Liquibase
 
 ## 1. Why Do We Need Schema Change Management?
 

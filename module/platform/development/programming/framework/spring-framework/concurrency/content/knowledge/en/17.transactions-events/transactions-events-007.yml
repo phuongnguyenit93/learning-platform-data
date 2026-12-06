@@ -1,3 +1,3 @@
-menuLevel1: Giao dịch và sự kiện
-menuLevel2: Sự kiện nội bộ bất đồng bộ không thay thế hàng đợi bền vững
+menuLevel1: Transactions and Events
+menuLevel2: In-Memory Async Events Do Not Replace Durable Queues
 status: TRANSLATE

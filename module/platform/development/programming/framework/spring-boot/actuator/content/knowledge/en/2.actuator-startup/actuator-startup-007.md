@@ -1,4 +1,4 @@
-# Separating Management Configuration Across Development, Testing, and Production Environments
+# Separating management settings across dev, test, and production
 
 ## 1. Why not use the same Actuator configuration everywhere?
 

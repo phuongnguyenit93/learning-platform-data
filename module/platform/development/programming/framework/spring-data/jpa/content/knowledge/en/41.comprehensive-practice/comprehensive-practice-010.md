@@ -1,4 +1,4 @@
-# Evaluating Solutions by Correctness, SQL, Performance, and Maintainability
+# Evaluating solutions by correctness, SQL, performance, and maintainability
 
 A Spring Data JPA solution cannot be evaluated solely by whether an endpoint returns the expected data in a simple test or how few lines of code a repository method takes. You must assess four dimensions together: **business correctness**, **actual SQL generated**, **performance under production-like load**, and **design maintainability**.
 

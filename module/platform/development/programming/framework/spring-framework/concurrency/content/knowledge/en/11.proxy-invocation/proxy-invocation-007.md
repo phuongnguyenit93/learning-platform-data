@@ -1,4 +1,4 @@
-# Do Not Rely on @Async on a Bean's Own @PostConstruct Callback
+# Why @Async Is Unreliable on @PostConstruct Callbacks
 
 ## 1. Core Lesson
 

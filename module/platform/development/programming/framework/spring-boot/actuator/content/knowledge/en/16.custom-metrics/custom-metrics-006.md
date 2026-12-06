@@ -1,4 +1,4 @@
-# Measuring Size Distributions with DistributionSummary
+# Measuring value distributions with DistributionSummary
 
 ## 1. From an Individual Size to the Shape of Data
 

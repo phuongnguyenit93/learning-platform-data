@@ -1,4 +1,4 @@
-# Aggregating Statuses with StatusAggregator
+# Aggregating component statuses with StatusAggregator
 
 ## 1. From multiple check results to a single overall status
 

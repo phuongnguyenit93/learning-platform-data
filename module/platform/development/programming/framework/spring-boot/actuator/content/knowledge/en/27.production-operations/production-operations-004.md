@@ -1,4 +1,4 @@
-# Distinguishing Service Level Indicators (SLI), Service Level Objectives (SLO), and Alert Thresholds
+# Distinguishing SLIs, SLOs, and actionable alert thresholds
 
 > Scope: designing measurements and alerts when operating Spring Boot Actuator 3.3.x applications. The percentages, time windows, and event classification policies in this article are concrete examples; re-select them based on user experience and actual service data.
 

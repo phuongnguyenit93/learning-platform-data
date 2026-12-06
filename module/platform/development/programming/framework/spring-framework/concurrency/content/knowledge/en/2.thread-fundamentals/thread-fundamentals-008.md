@@ -1,4 +1,4 @@
-# Deadlocks, Thread Starvation, and the Limits of Adding More Threads
+# Deadlocks, Thread Starvation, and Limits of Adding Threads
 
 In a Spring Framework application, multiple HTTP requests, `@Async` tasks, `@Scheduled` jobs, and I/O operations may all need threads to make progress. When a system slows down or stalls, increasing the number of threads is often the first reflex, yet doing so may fail to solve the problem and can even worsen latency and resource consumption.
 

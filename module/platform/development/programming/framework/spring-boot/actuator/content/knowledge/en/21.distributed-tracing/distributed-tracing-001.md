@@ -1,4 +1,4 @@
-# Distinguishing Traces, Spans, Parent-Child Relationships, and Cross-Service Context Propagation
+# Traces, spans, parent-child links, and context propagation
 
 ## 1. Starting from a Purchase Request
 

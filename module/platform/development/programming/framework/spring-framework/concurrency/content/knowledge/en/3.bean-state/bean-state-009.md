@@ -1,4 +1,4 @@
-# Tracing State Shared Through Arguments and Return Values
+# Tracking Shared State Through Method Arguments and Return Values
 
 ## 1. Objective: Seeing Where State Is Actually Shared
 

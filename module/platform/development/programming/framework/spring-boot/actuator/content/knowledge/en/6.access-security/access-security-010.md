@@ -1,4 +1,4 @@
-# Masking Data Using show-values, roles, and SanitizingFunction
+# Masking sensitive values with show-values, roles, and SanitizingFunction
 
 ## 1. Masking Data for Bounded Diagnostics
 

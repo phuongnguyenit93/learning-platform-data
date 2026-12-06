@@ -1,4 +1,4 @@
-# Future.get(timeout) Does Not Automatically Stop Background Work
+# Why Future.get(timeout) Does Not Stop Background Execution
 
 In a Spring Framework application, a request may submit a task to generate a report, call an external API, or process data on an `ExecutorService`/`ThreadPoolTaskExecutor`, and then wait for the result using `Future.get(timeout, unit)`. If the wait time expires, Java throws `TimeoutException`. **That only means the waiting thread did not receive the result within the allowed duration; it does not mean the task was cancelled, the worker stopped, or business side effects were undone.**
 

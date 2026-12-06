@@ -1,4 +1,4 @@
-# Choosing JDBC or Specialized Tools When JPA Is Not Suitable
+# Choosing JDBC or dedicated tools when JPA is unsuitable
 
 Spring Data JPA helps map tables to entities and manage the PersistenceContext, dirty checking, relationships, and transactions using an object model. However, not every data operation suits an ORM. Reporting queries with heavy aggregations, database-dependent SQL, massive bulk updates/deletes, batch imports/exports, or operations requiring exact control over every SQL statement may fit JDBC or a specialized tool better.
 

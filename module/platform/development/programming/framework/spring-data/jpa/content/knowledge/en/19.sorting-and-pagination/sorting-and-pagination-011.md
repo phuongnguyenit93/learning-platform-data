@@ -1,4 +1,4 @@
-# Integrating Pageable and Sort with Spring MVC and Configuration Rules
+# Integrating Pageable and Sort with Spring MVC
 
 ## 1. Why Integrate Pageable and Sort at the Web Layer?
 

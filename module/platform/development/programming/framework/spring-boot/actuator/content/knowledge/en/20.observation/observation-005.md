@@ -1,4 +1,4 @@
-# Distinguishing Low-Cardinality and High-Cardinality Key-Values
+# Low-cardinality vs. high-cardinality KeyValues
 
 ## 1. One Operation Needs Two Levels of Information
 

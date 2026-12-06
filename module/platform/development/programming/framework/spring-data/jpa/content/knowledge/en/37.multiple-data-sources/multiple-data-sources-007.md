@@ -1,4 +1,4 @@
-# Read/Write Routing, Replica Lag, and Read-Your-Writes Consistency in Spring Data JPA
+# Read-write routing, replication lag, and read-your-writes consistency
 
 ## 1. Why does an application need read/write routing?
 

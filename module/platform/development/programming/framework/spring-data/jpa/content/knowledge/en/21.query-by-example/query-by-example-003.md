@@ -1,4 +1,4 @@
-# String Matching, Case Sensitivity, and NULL Values
+# String matching, case sensitivity, and null handling
 
 When querying text data with Spring Data JPA, you need to clearly define whether the application wants exact matching, substring matching, prefix matching, or case-insensitive matching. JPQL provides string operators and functions such as LIKE, LOWER, UPPER, TRIM, CONCAT, and LOCATE. However, results are also affected by database collation, Unicode rules, and how NULL values are handled.
 

@@ -1,4 +1,4 @@
-# Distinguishing Fetch Graph and Load Graph in Spring Data JPA
+# Distinguishing fetch graphs from load graphs
 
 JPA `EntityGraph` is a mechanism for specifying which attributes should be loaded when an entity is queried. Spring Data JPA integrates `EntityGraph` via the `@EntityGraph` annotation, allowing repositories to select a fetch plan per use case without changing `FetchType` mappings on the entity or writing `JOIN FETCH` for every query.
 

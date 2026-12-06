@@ -1,4 +1,4 @@
-# Running the Sample Application and Calling the First health Endpoint
+# Running a sample app and calling the health endpoint
 
 ## 1. Goal: obtain a verifiable response
 

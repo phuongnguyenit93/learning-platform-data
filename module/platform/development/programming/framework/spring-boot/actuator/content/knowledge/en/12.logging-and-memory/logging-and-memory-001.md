@@ -1,4 +1,4 @@
-# Reading Configured and Effective Log Levels Using the Loggers Endpoint
+# Reading configured vs. effective log levels via loggers
 
 When a `DEBUG` line does not appear, the first question is usually "what level is this logger currently at?". In an application with many packages and libraries, looking at a single `logging.level.root` line is not enough to answer: individual loggers may have their own explicitly set level or inherit a level from a closer parent logger.
 

@@ -47,7 +47,7 @@ Trong định nghĩa này:
 
 Nếu vẽ \(f(n)\) và \(c g(n)\) theo \(n\), định nghĩa yêu cầu đường \(f(n)\) nằm trên hoặc trùng đường \(c g(n)\) kể từ \(n_0\). Trước ngưỡng đó, hai đường có thể giao nhau hoặc \(f(n)\) có thể thấp hơn \(c g(n)\); định nghĩa không đặt điều kiện cho miền hữu hạn này.
 
-<text>Điều cần kiểm tra là quan hệ từ một ngưỡng trở đi, không phải mọi giá trị đầu vào nhỏ.</text>
+Điều cần kiểm tra là quan hệ từ một ngưỡng trở đi, không phải mọi giá trị đầu vào nhỏ.
 
 ### 2.2. Ví dụ trực tiếp
 

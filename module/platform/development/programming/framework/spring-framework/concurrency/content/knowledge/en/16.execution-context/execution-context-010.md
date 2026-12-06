@@ -1,4 +1,4 @@
-# Do Not Use InheritableThreadLocal as a General Solution for Reusable Thread Pools
+# Why InheritableThreadLocal Fails for Pooled Threads
 
 ## 1. The Problem: Child Threads Inherit at Creation Time, Not Every Time a Task Runs
 

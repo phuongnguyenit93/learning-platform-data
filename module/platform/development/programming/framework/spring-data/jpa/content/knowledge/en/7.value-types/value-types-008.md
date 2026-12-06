@@ -1,4 +1,4 @@
-# Mapping Monetary Values, Business Codes, and Rule-Based Time Types in Spring Data JPA
+# Mapping monetary values, domain codes, and custom temporal types
 
 Many business attributes are not just plain Strings, BigDecimals, or LocalDates. A monetary amount has both an amount and a currency; an order number must follow a specific format; a billing period may be a YearMonth; operating hours have opening and closing rules. Storing these values as primitives everywhere leads to duplicated rules and invalid data.
 

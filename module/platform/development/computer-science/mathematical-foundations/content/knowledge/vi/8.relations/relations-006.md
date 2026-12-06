@@ -319,7 +319,7 @@ Tính bắc cầu giúp suy ra quan hệ giữa hai phần tử dù ta chỉ bi�
 ### Gợi ý đáp án
 
 1. \(\forall a,b,c\in A,\ ((aRb\land bRc)\rightarrow aRc)\).
-2. Quan hệ bắc cầu: \(1R2\) và \(2R3\) cần \(1R3\), đã có; \(2R3\) và \(3R4\) cần \(2R4\), đã có; \(1R3\) và \(3R4\) cần \(1R4\), nhưng chưa có. Vì vậy quan hệ không bắc cầu.
+2. Kiểm tra tính bắc cầu: \(1R2\) và \(2R3\) cần \(1R3\), đã có; \(2R3\) và \(3R4\) cần \(2R4\), đã có; \(1R3\) và \(3R4\) cần \(1R4\), nhưng chưa có. Vì vậy quan hệ không bắc cầu.
 3. Cần thêm \((a,c)\). Khi đó không còn chuỗi hai liên kết nào thiếu cặp nối trực tiếp, nên quan hệ bắc cầu.
 4. Nếu \(a<b\) và \(b<c\), thì \(a<c\); nhưng không có số nguyên nào thỏa \(a<a\), nên quan hệ không phản xạ.
 5. Quan hệ cạnh trực tiếp không bắc cầu vì thiếu \((u,w)\). Quan hệ có đường đi là bắc cầu vì ghép hai đường đi tại \(v\) tạo đường đi từ \(u\) đến \(w\).

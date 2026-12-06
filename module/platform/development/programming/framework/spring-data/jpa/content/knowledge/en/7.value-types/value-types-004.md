@@ -1,4 +1,4 @@
-# Collections of Basic Types and Value Objects with @ElementCollection
+# Collections of basic types and embeddables with @ElementCollection
 
 In JPA, not all data attached to an entity needs to become a separate entity. If an attribute is a collection of simple values or value objects with no independent identifier, it can be mapped using @ElementCollection. This approach fits tags, aliases, phone numbers, saved addresses, labels, configurations, or values belonging exclusively to an owning entity.
 

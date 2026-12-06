@@ -1,4 +1,4 @@
-# Building Dynamic Queries with EntityManager in Spring Data JPA
+# Building dynamic queries with EntityManager
 
 When search criteria change depending on user input, a fixed repository method or a long derived query may no longer fit. For example, a customer search screen may allow optional filtering by name, email, status, and creation date range. Each request might supply only a few criteria; the application needs to build a query containing only the matching predicates.
 

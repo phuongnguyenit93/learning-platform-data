@@ -1,88 +1,88 @@
 menu:
-- title: Tổng quan
+- title: Overview
   slug: overview
   index: 0
-- title: Khởi tạo Actuator
+- title: Getting Started with Actuator
   slug: actuator-startup
   index: 1
-- title: Mô hình endpoint
+- title: Endpoint Model
   slug: endpoint-model
   index: 2
-- title: Công bố endpoint
+- title: Endpoint Configuration and Exposure
   slug: endpoint-exposure
   index: 3
-- title: Hạ tầng quản trị
+- title: Management Server and Networking
   slug: management-infrastructure
   index: 4
-- title: Bảo mật truy cập
+- title: Securing Actuator Endpoints
   slug: access-security
   index: 5
-- title: Health nền tảng
+- title: Core Health Checks
   slug: platform-health
   index: 6
-- title: Health tùy chỉnh
+- title: Custom Health Indicators
   slug: custom-health
   index: 7
-- title: Nhóm health và probe
+- title: Health Groups and Probes
   slug: health-groups-and-probes
   index: 8
-- title: Thông tin ứng dụng
+- title: Application Info
   slug: application-info
   index: 9
-- title: Chẩn đoán cấu hình
+- title: Configuration Diagnostics
   slug: configuration-diagnostics
   index: 10
-- title: Log và bộ nhớ
+- title: Logging and Runtime Dumps
   slug: logging-and-memory
   index: 11
-- title: HTTP và kiểm toán
+- title: HTTP Exchanges and Auditing
   slug: http-and-auditing
   index: 12
-- title: Nền tảng metrics
+- title: Micrometer Metrics Foundations
   slug: metrics-foundation
   index: 13
-- title: Metrics tích hợp
+- title: Built-In Metrics
   slug: integrated-metrics
   index: 14
-- title: Metrics tùy chỉnh
+- title: Custom Metrics
   slug: custom-metrics
   index: 15
-- title: Tùy biến metrics
+- title: Customizing Metrics
   slug: metrics-customization
   index: 16
-- title: Prometheus
+- title: Prometheus Integration
   slug: prometheus
   index: 17
-- title: Xuất metrics
+- title: Metrics Exporters
   slug: metrics-export
   index: 18
-- title: Observation
+- title: Micrometer Observation API
   slug: observation
   index: 19
-- title: Truy vết phân tán
+- title: Distributed Tracing
   slug: distributed-tracing
   index: 20
-- title: Endpoint tùy chỉnh
+- title: Custom Actuator Endpoints
   slug: custom-endpoints
   index: 21
-- title: JMX
+- title: JMX Management
   slug: jmx
   index: 22
-- title: Endpoint tích hợp
+- title: Built-In Operational Endpoints
   slug: integrated-endpoints
   index: 23
-- title: Vòng đời vận hành
+- title: Startup and Shutdown Lifecycle
   slug: operations-lifecycle
   index: 24
-- title: Kiểm thử Actuator
+- title: Testing Actuator
   slug: actuator-testing
   index: 25
-- title: Vận hành production
+- title: Production Operations
   slug: production-operations
   index: 26
-- title: Chẩn đoán sự cố
+- title: Troubleshooting Actuator
   slug: troubleshooting
   index: 27
-- title: Thực hành tổng hợp
+- title: Integrated Practice
   slug: integrated-practice
   index: 28

@@ -1,3 +1,3 @@
-menuLevel1: Hiệu năng
-menuLevel2: Đọc execution plan và thiết kế chỉ mục theo truy vấn thực tế
-status: ''
+menuLevel1: Performance Tuning
+menuLevel2: Reading execution plans and designing indexes for real queries
+status: TRANSLATE

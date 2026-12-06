@@ -1,4 +1,4 @@
-# The Entity.method Naming Convention and Query Lookup Mechanism in Spring Data JPA
+# Entity.method naming convention and query resolution
 
 Spring Data JPA can look up a query for a repository method by naming convention. For named queries, the query name usually takes the form of the domain class name, a dot, and the repository method name, for example `Employee.findByEmailAddress`. When the repository invokes the corresponding method, Spring Data searches for a predeclared named query; if none is found, the default strategy can parse the method name to generate a derived query.
 

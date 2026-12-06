@@ -1,4 +1,4 @@
-# Designing External Dependency Checks with Timeouts and Bounded Cost
+# Designing bounded-cost external dependency checks with timeouts
 
 ## 1. A Health Check Also Consumes Resources
 

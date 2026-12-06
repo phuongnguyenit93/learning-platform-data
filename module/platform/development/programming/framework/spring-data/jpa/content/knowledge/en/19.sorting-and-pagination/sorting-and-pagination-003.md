@@ -1,4 +1,4 @@
-# Expression-Based Sorting and the Risks of JpaSort.unsafe
+# Expression-based sorting and risks of JpaSort.unsafe
 
 ## Objectives
 

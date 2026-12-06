@@ -1,3 +1,3 @@
-menuLevel1: Ánh xạ Entity
-menuLevel2: Loại trừ thuộc tính bằng @Transient và từ khóa transient
-status: ''
+menuLevel1: Entity Mapping
+menuLevel2: Excluding fields with @Transient and the transient keyword
+status: TRANSLATE

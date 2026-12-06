@@ -1,4 +1,4 @@
-# Propagating Traces Through RestTemplateBuilder, RestClient.Builder, and WebClient.Builder
+# Propagating traces via RestTemplate, RestClient, and WebClient builders
 
 ## 1. Why Does HTTP Succeed While the Trace Still Breaks?
 

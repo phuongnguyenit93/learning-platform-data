@@ -1,4 +1,4 @@
-# Meaning of ddl-auto Modes Across Environments
+# Implications of ddl-auto modes per environment
 
 **Module:** Spring Data JPA  
 **Topic Group:** Schema and Deployment

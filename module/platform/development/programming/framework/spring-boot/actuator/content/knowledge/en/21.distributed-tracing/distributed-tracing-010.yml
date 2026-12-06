@@ -1,3 +1,3 @@
-menuLevel1: Truy vết phân tán
-menuLevel2: Phân biệt baggage với tag và kiểm soát dữ liệu truyền giữa các dịch vụ
+menuLevel1: Distributed Tracing
+menuLevel2: Baggage vs. span tags and controlling cross-service headers
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Correlating Logs with traceId, spanId, and MDC
+# Correlating application logs with traceId and spanId via MDC
 
 When an operation crosses multiple services, a log line saying "processing failed" only tells you what just happened in one place. To find the full path of that operation, you need a shared identifier. To know which processing step along that path a log line belongs to, you also need an identifier for the step. In a Spring Boot application with Micrometer Tracing, `traceId` and `spanId` provide these two links; MDC lets the logging system include them on every line without passing two extra parameters through every method.
 

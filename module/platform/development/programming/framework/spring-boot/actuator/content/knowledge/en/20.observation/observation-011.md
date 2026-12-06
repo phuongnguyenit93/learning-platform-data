@@ -1,4 +1,4 @@
-# Avoiding Unnecessary Nested Observations When the Framework Already Observes
+# Avoiding redundant nested observations where Spring instruments automatically
 
 ## 1. Problem: Adding Measurement Points Without Adding Information
 

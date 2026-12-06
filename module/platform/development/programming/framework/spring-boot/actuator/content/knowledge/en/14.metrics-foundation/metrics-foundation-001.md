@@ -1,4 +1,4 @@
-# How Micrometer Provides an Abstraction Layer for Metrics
+# How Micrometer abstracts application metrics across backends
 
 An order-processing service may need to know how many requests are rejected per minute, how long successful processing runs take, and how many orders are currently waiting. Those are questions about counts, durations, and states that can be represented numerically.
 

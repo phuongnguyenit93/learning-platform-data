@@ -1,4 +1,4 @@
-# Many-to-One Mapping with @ManyToOne and @JoinColumn
+# Choosing List, Set, and Map for collection associations
 
 ## Objectives
 

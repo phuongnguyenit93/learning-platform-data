@@ -1,3 +1,3 @@
-menuLevel1: Gửi và nhận tác vụ
-menuLevel2: Khác biệt đường truyền ngoại lệ giữa execute() và submit()
+menuLevel1: Submitting Tasks and Retrieving Results
+menuLevel2: Exception Propagation Differences Between execute() and submit()
 status: TRANSLATE

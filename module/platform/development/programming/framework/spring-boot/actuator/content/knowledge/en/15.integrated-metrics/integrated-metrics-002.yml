@@ -1,3 +1,3 @@
-menuLevel1: Metrics tích hợp
-menuLevel2: Theo dõi tiến trình, CPU, thời gian hoạt động và tệp đang mở
+menuLevel1: Built-In Metrics
+menuLevel2: Process, CPU usage, uptime, and open file-descriptor metrics
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Identifying the Management Context and Separate Web Infrastructure When Separating Ports
+# Understanding the separate management web context on a custom port
 
 When configuring Actuator on a different port from the application port, what changes is not just the number in the URL. Spring Boot also organizes a separate **management context** along with web infrastructure serving management.
 

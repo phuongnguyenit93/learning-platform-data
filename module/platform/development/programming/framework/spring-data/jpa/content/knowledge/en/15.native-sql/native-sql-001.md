@@ -1,4 +1,4 @@
-# When You Need Native SQL Instead of JPQL
+# When to use native SQL instead of JPQL
 
 In Spring Data JPA, JPQL lets you query by Entity and Java properties, whereas native SQL lets you write statements using the actual syntax and structure of the database. Native SQL is useful when a query requires database-specific features, syntax that JPQL cannot express, or fine-grained control over a specific SQL statement to integrate with an existing schema.
 

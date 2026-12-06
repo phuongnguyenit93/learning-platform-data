@@ -1,4 +1,4 @@
-# DEFAULT, LAZY, and DEFERRED Repository Bootstrap Modes in Spring Data JPA
+# Repository bootstrap modes: DEFAULT, LAZY, and DEFERRED
 
 Spring Data JPA creates repository beans from interfaces such as JpaRepository. This process includes bean registration, proxy creation, repository metadata analysis, query method preparation, and wiring repositories to JPA infrastructure. When an application has many repositories, query methods, or entities, when these steps run can noticeably impact startup.
 

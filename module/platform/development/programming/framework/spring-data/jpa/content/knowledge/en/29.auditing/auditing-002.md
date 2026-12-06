@@ -1,4 +1,4 @@
-# @CreatedDate, @LastModifiedDate, and Choosing the Right Temporal Type
+# @CreatedDate, @LastModifiedDate, and appropriate temporal types
 
 Spring Data JPA Auditing automatically records when an entity is created and when it was last modified. Instead of manually setting date and time in every service, you declare annotations on the entity and enable auditing in Spring configuration.
 

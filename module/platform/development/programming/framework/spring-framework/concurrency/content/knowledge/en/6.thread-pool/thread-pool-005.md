@@ -1,4 +1,4 @@
-# Why an Unbounded Queue Prevents maxPoolSize from Taking Effect
+# Why Unbounded Queues Prevent maxPoolSize Scaling
 
 > **Module:** Spring Framework – concurrency · **Parent Topic:** Thread Pool  
 > **Core Question:** Why does a `ThreadPoolTaskExecutor` configured with `corePoolSize = 2`, `maxPoolSize = 16`, and a very large queue typically run only about two workers while thousands of tasks wait in the queue?

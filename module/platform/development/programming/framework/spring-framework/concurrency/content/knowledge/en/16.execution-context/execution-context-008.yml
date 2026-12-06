@@ -1,3 +1,3 @@
-menuLevel1: Ngữ cảnh thực thi
-menuLevel2: Không giữ toàn bộ đối tượng request sau khi yêu cầu đã kết thúc
+menuLevel1: Execution Context Propagation
+menuLevel2: Avoiding Retaining Full Request Objects Beyond Request Lifetimes
 status: TRANSLATE

@@ -1,4 +1,4 @@
-# Auto-Generated Count Queries, Custom countQuery, and Counting Cost
+# Generated count queries, custom countQuery, and counting overhead
 
 When a Repository returns Page<T>, Spring Data JPA needs to provide both the current page's content and total element information to compute totalElements and totalPages. Therefore, in addition to the data query, the framework may execute an extra count query.
 

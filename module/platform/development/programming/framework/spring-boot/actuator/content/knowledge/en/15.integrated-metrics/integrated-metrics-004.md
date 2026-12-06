@@ -1,4 +1,4 @@
-# Observing the HTTP Server: Request Count, Latency, Status Codes, and URI Templates
+# HTTP server metrics: requests, latency, status codes, and URI templates
 
 ## 1. Viewing an HTTP Request From Four Angles
 

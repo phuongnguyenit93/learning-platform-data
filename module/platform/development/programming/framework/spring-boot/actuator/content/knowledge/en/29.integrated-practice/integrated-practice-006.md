@@ -1,4 +1,4 @@
-# Observe a call across two services with correlated traces and logs
+# Tracing a two-service call with correlated traceId and logs
 
 ## 1. What problem does this lab solve?
 

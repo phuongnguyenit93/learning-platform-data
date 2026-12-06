@@ -1,4 +1,4 @@
-# Why merge Returns a Different Managed Object
+# Why merge returns a distinct managed instance
 
 ## Objective
 

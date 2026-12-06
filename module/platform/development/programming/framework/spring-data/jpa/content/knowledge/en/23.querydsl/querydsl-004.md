@@ -1,4 +1,4 @@
-# QuerydslPredicateExecutor for Searching, Counting, and Existence Checks
+# QuerydslPredicateExecutor for finding, counting, and existence checks
 
 ## Objectives
 

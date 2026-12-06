@@ -1,4 +1,4 @@
-# Controlling Caching, Execution Cost, and Safety of Management Operations
+# Managing caching, execution cost, and safety of admin actions
 
 ## 1. Why Does a Management Endpoint Need to Be Designed Like a Real Traffic Path?
 

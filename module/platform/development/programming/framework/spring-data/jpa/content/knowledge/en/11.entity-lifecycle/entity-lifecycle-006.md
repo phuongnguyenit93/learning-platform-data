@@ -1,4 +1,4 @@
-# FlushModeType.AUTO, COMMIT, and Their Impact on Queries in Spring Data JPA
+# FlushModeType.AUTO, COMMIT, and query visibility
 
 In JPA, **flush** is the process of synchronizing changes currently managed in the persistence context into SQL statements sent to the database. **Commit** is the operation that confirms the transaction. These two concepts are not the same: a transaction can flush multiple times yet remain uncommitted and still able to roll back.
 

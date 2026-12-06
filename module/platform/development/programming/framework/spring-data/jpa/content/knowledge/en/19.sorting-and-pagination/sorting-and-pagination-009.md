@@ -1,4 +1,4 @@
-# Stable Ordering, Tie-Breakers, and Data Changes Between Pages
+# Deterministic ordering, tie-breakers, and data drift between pages
 
 ## Objectives
 

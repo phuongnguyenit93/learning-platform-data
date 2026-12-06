@@ -1,4 +1,4 @@
-# flushAutomatically and clearAutomatically in Spring Data JPA
+# flushAutomatically and clearAutomatically
 
 When using Spring Data JPA to run bulk update or delete statements with `@Modifying`, the database may have changed while managed entities in the persistence context still hold old values. The two attributes `flushAutomatically` and `clearAutomatically` control when pending changes are synchronized and when managed state is cleared after the bulk statement.
 

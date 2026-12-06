@@ -1,3 +1,3 @@
-menuLevel1: Truy vết phân tán
-menuLevel2: Nhận diện trace bị đứt, span trùng và cấu hình quan sát bị chồng lặp
+menuLevel1: Distributed Tracing
+menuLevel2: Diagnosing broken traces, duplicate spans, and conflicting instrumentation
 status: TRANSLATE

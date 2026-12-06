@@ -1,4 +1,4 @@
-# Initializing Your First Entity, JpaRepository, and Business Service
+# Creating your first Entity, JpaRepository, and business service
 
 ## 1. Objectives
 

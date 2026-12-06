@@ -1,4 +1,4 @@
-# Evaluating CPU, Memory, Disk Space, and Time Costs of Creating Dumps
+# Assessing CPU, memory, disk, and pause overhead of dumps
 
 ## 1. A Dump Is a Diagnostic Operation with Cost
 

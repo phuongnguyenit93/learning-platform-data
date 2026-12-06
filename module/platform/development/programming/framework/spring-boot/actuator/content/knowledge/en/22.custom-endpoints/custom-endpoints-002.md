@@ -1,4 +1,4 @@
-# Defining an Endpoint with @Endpoint and Bean Registration
+# Defining an endpoint with @Endpoint and bean registration
 
 ## 1. What Is a Custom Endpoint Used For?
 

@@ -1,4 +1,4 @@
-# Identifying Auto-Configured Components by Classpath and Beans
+# Auto-configured components driven by classpath and beans
 
 ## 1. Why do applications adding the same Actuator get different results?
 

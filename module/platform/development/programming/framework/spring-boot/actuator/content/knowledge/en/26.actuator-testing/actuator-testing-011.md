@@ -1,4 +1,4 @@
-# Understanding @AutoConfigureObservability and Auto-Configuration Behavior in Tests
+# Understanding @AutoConfigureObservability in Spring Boot tests
 
 > Scope: Spring Boot 3.3.x, Java 21, JUnit Jupiter, and Micrometer managed by Spring Boot. The configurations below are standalone learning examples; they are not a requirement to change configuration across every project.
 

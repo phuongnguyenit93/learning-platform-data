@@ -1,4 +1,4 @@
-# Task Submission Time Differs from Execution Start Time
+# Submission Time vs. Actual Execution Start Time
 
 In a Spring Framework application, when a controller calls an `@Async` method or a service submits a `Runnable` via `TaskExecutor.execute(...)`, the submission call can complete **before the task starts executing**. This happens when the executor accepts the task into a queue while no worker is free. Conversely, an idle worker may start running even before the submission method finishes returning; a synchronous executor can even run the entire task on the calling thread.
 

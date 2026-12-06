@@ -1,3 +1,3 @@
-menuLevel1: Metrics tích hợp
-menuLevel2: Nhận diện metrics Kafka, RabbitMQ và thư viện tích hợp theo dependency
+menuLevel1: Built-In Metrics
+menuLevel2: Kafka, RabbitMQ, and integration metrics enabled by dependencies
 status: TRANSLATE

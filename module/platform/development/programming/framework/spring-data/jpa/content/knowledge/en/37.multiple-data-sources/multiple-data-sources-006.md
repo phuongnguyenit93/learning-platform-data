@@ -1,4 +1,4 @@
-# Overview of JTA, XA, and Business Compensation Options
+# JTA/XA overview vs compensating business workflows
 
 ## Objectives
 

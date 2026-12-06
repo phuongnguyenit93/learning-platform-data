@@ -1,4 +1,4 @@
-# Learning Roadmap and Essential Java Concurrency Foundations
+# Learning Path and Prerequisite Java Concurrency Concepts
 
 ## 1. Objectives and Place in Spring Framework Concurrency
 

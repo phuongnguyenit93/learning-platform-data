@@ -1,4 +1,4 @@
-# Simulating Two Concurrent Inventory Transactions and Handling Conflicts
+# Simulating concurrent inventory contention and handling conflicts
 
 ## Objectives
 

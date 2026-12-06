@@ -1,4 +1,4 @@
-# Mapping Return Values, Multiple OUTs, and Result Sets from Stored Procedures in Spring Data JPA
+# Mapping return values, multiple OUT parameters, and result sets
 
 A stored procedure is a routine defined and executed inside a database management system. Spring Data JPA provides `@Procedure` to invoke procedures from repositories; JPA provides `@NamedStoredProcedureQuery`, `StoredProcedureQuery`, and `@SqlResultSetMapping` to declare parameters and map results.
 

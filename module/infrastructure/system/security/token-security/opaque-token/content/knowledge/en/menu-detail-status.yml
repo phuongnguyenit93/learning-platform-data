@@ -1,10 +1,10 @@
 menu:
 - slug: opaque-token-overview
-  title: Tổng quan opaque token
+  title: Opaque Token Overview
   childs:
   - slug: opaque-token-overview-001
-    title: Opaque token là gì
-    status: ''
+    title: What an Opaque Token Is
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -12,8 +12,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-002
-    title: Bài toán opaque token giải quyết
-    status: ''
+    title: Problems Opaque Tokens Solve
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -21,8 +21,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-003
-    title: Access token opaque
-    status: ''
+    title: Opaque Access Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -30,8 +30,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-004
-    title: Token reference
-    status: ''
+    title: Reference Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -39,8 +39,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-005
-    title: Token không tự mô tả
-    status: ''
+    title: Non-Self-Describing Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -48,8 +48,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-006
-    title: Server giữ trạng thái token
-    status: ''
+    title: Server-Side Token State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -57,8 +57,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-007
-    title: Client sử dụng bearer token
-    status: ''
+    title: Clients Using Bearer Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -66,8 +66,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-008
-    title: Ưu điểm của opaque token
-    status: ''
+    title: Advantages of Opaque Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -75,8 +75,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-009
-    title: Giới hạn của opaque token
-    status: ''
+    title: Limitations of Opaque Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -84,8 +84,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-overview-010
-    title: Thuật ngữ cốt lõi
-    status: ''
+    title: Core Terminology
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -93,11 +93,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: oauth2-model
-  title: Mô hình OAuth2
+  title: OAuth 2.0 Model
   childs:
   - slug: oauth2-model-001
-    title: OAuth2 giải quyết bài toán nào
-    status: ''
+    title: Problems OAuth 2.0 Solves
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -105,8 +105,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-002
-    title: Resource owner
-    status: ''
+    title: Resource Owner
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -115,7 +115,7 @@ menu:
     summary: ''
   - slug: oauth2-model-003
     title: Client
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -123,8 +123,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-004
-    title: Authorization server
-    status: ''
+    title: Authorization Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -132,8 +132,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-005
-    title: Resource server
-    status: ''
+    title: Resource Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -141,8 +141,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-006
-    title: Access token
-    status: ''
+    title: Access Token
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -150,8 +150,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-007
-    title: Refresh token
-    status: ''
+    title: Refresh Token
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -159,8 +159,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-008
-    title: Authorization code
-    status: ''
+    title: Authorization Code
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -168,8 +168,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-009
-    title: Client credentials
-    status: ''
+    title: Client Credentials
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -177,8 +177,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: oauth2-model-010
-    title: Luồng cấp quyền
-    status: ''
+    title: Authorization Grant Flows
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -186,11 +186,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: opaque-jwt
-  title: Opaque và JWT
+  title: Opaque Tokens vs. JWT
   childs:
   - slug: opaque-jwt-001
-    title: Khác nhau về cấu trúc
-    status: ''
+    title: Structural Differences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -198,8 +198,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-002
-    title: Khác nhau về validation
-    status: ''
+    title: Validation Differences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -207,8 +207,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-003
-    title: Khác nhau về trạng thái
-    status: ''
+    title: Statefulness Differences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -216,8 +216,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-004
-    title: Khác nhau về khả năng thu hồi
-    status: ''
+    title: Revocation Capability Differences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -225,8 +225,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-005
-    title: Khác nhau về hiệu năng
-    status: ''
+    title: Performance Differences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -234,8 +234,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-006
-    title: Khác nhau về riêng tư
-    status: ''
+    title: Privacy Differences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -243,8 +243,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-007
-    title: Khi nào chọn opaque
-    status: ''
+    title: When to Choose Opaque Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -252,8 +252,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-008
-    title: Khi nào chọn JWT
-    status: ''
+    title: When to Choose JWTs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -261,8 +261,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-009
-    title: Mô hình kết hợp
-    status: ''
+    title: Hybrid Token Models
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -270,8 +270,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-jwt-010
-    title: Chiến lược chuyển đổi
-    status: ''
+    title: Migration Strategies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -279,11 +279,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-lifecycle
-  title: Vòng đời token
+  title: Token Lifecycle
   childs:
   - slug: token-lifecycle-001
-    title: Tạo token
-    status: ''
+    title: Token Generation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -291,8 +291,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-002
-    title: Phát hành token
-    status: ''
+    title: Token Issuance
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -300,8 +300,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-003
-    title: Sử dụng token
-    status: ''
+    title: Token Usage
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -309,8 +309,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-004
-    title: Introspect token
-    status: ''
+    title: Token Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -318,8 +318,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-005
-    title: Gia hạn token
-    status: ''
+    title: Token Renewal
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -327,8 +327,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-006
-    title: Thu hồi token
-    status: ''
+    title: Token Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -336,8 +336,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-007
-    title: Access token hết hạn
-    status: ''
+    title: Access Token Expiration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -345,8 +345,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-008
-    title: Token bị vô hiệu
-    status: ''
+    title: Invalidated Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -354,8 +354,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-009
-    title: Xóa token
-    status: ''
+    title: Token Deletion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -363,8 +363,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-lifecycle-010
-    title: Theo dõi trạng thái
-    status: ''
+    title: Tracking Token State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -372,11 +372,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: system-components
-  title: Thành phần hệ thống
+  title: System Components
   childs:
   - slug: system-components-001
-    title: Client application
-    status: ''
+    title: Client Application
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -384,8 +384,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-002
-    title: Máy chủ cấp quyền
-    status: ''
+    title: Authorization Server Role in Architecture
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -393,8 +393,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-003
-    title: Authorization service
-    status: ''
+    title: Authorization Service
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -402,8 +402,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-004
-    title: Introspection endpoint
-    status: ''
+    title: Introspection Endpoint
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -411,8 +411,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-005
-    title: Máy chủ resource
-    status: ''
+    title: Resource Server Role in Architecture
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -420,8 +420,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-006
-    title: Token store
-    status: ''
+    title: Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -429,8 +429,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-007
-    title: Identity provider
-    status: ''
+    title: Identity Provider
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -438,8 +438,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-008
-    title: API gateway
-    status: ''
+    title: API Gateway
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -448,7 +448,7 @@ menu:
     summary: ''
   - slug: system-components-009
     title: Resource API
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -456,8 +456,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: system-components-010
-    title: Luồng giữa các thành phần
-    status: ''
+    title: Cross-Component Interaction Flow
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -468,8 +468,8 @@ menu:
   title: Authorization Server
   childs:
   - slug: authorization-server-001
-    title: Vai trò authorization server
-    status: ''
+    title: Role of the Authorization Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -477,8 +477,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-002
-    title: Đăng nhập người dùng
-    status: ''
+    title: User Authentication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -486,8 +486,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-003
-    title: Xác thực client
-    status: ''
+    title: Client Authentication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -495,8 +495,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-004
-    title: Cấp quyền consent
-    status: ''
+    title: User Consent
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -504,8 +504,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-005
-    title: Cấp access token
-    status: ''
+    title: Issuing Access Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -513,8 +513,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-006
-    title: Cấp refresh token
-    status: ''
+    title: Issuing Refresh Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -522,8 +522,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-007
-    title: Quản lý scope
-    status: ''
+    title: Scope Management
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -531,8 +531,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-008
-    title: Quản lý audience
-    status: ''
+    title: Audience Management
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -540,8 +540,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-009
-    title: Quản lý phiên
-    status: ''
+    title: Session Management
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -549,8 +549,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: authorization-server-010
-    title: Chính sách phát hành
-    status: ''
+    title: Issuance Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -561,8 +561,8 @@ menu:
   title: Resource Server
   childs:
   - slug: resource-server-001
-    title: Vai trò resource server
-    status: ''
+    title: Role of the Resource Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -570,8 +570,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-002
-    title: Nhận bearer token
-    status: ''
+    title: Receiving Bearer Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -579,8 +579,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-003
-    title: Gọi introspection
-    status: ''
+    title: Calling Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -588,8 +588,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-004
-    title: Xác định token active
-    status: ''
+    title: Determining Active Token Status
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -597,8 +597,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-005
-    title: Tạo authentication
-    status: ''
+    title: Building Authentication Objects
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -606,8 +606,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-006
-    title: Xác minh scope tại API
-    status: ''
+    title: Validating Scopes at the API
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -615,8 +615,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-007
-    title: Xác minh audience tại API
-    status: ''
+    title: Validating Audience at the API
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -624,8 +624,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-008
-    title: Cho phép truy cập
-    status: ''
+    title: Granting Access
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -633,8 +633,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-009
-    title: Từ chối truy cập
-    status: ''
+    title: Denying Access
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -642,8 +642,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: resource-server-010
-    title: Bảo vệ endpoint
-    status: ''
+    title: Protecting Endpoints
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -651,11 +651,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-issuance
-  title: Token issuance
+  title: Token Issuance
   childs:
   - slug: token-issuance-001
-    title: Điều kiện phát hành
-    status: ''
+    title: Issuance Prerequisites
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -663,8 +663,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-002
-    title: Token endpoint
-    status: ''
+    title: Token Endpoint
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -672,8 +672,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-003
-    title: Client credentials grant
-    status: ''
+    title: Client Credentials Grant
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -681,8 +681,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-004
-    title: Authorization code grant
-    status: ''
+    title: Authorization Code Grant
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -690,8 +690,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-005
-    title: Refresh token grant
-    status: ''
+    title: Refresh Token Grant
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -699,8 +699,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-006
-    title: Scope do server cấp
-    status: ''
+    title: Server-Granted Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -708,8 +708,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-007
-    title: Audience được cấp
-    status: ''
+    title: Granted Audience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -717,8 +717,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-008
-    title: Thời hạn được cấp
-    status: ''
+    title: Granted Lifetime
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -726,8 +726,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-009
-    title: Token response
-    status: ''
+    title: Token Response
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -735,8 +735,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-issuance-010
-    title: Lỗi phát hành token
-    status: ''
+    title: Token Issuance Errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -744,11 +744,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: opaque-token-format
-  title: Định dạng opaque token
+  title: Opaque Token Format
   childs:
   - slug: opaque-token-format-001
-    title: Chuỗi token ngẫu nhiên
-    status: ''
+    title: Random Token Strings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -756,8 +756,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-002
-    title: Entropy của token
-    status: ''
+    title: Token Entropy
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -765,8 +765,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-003
-    title: Độ dài token
-    status: ''
+    title: Token Length
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -774,8 +774,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-004
-    title: Character set
-    status: ''
+    title: Character Set
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -783,8 +783,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-005
-    title: Token identifier
-    status: ''
+    title: Token Identifier
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -792,8 +792,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-006
-    title: Không nhúng dữ liệu nhạy cảm
-    status: ''
+    title: Avoiding Embedded Sensitive Data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -801,8 +801,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-007
-    title: Không phụ thuộc format nội bộ
-    status: ''
+    title: Avoiding Internal Format Coupling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -810,8 +810,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-008
-    title: Khả năng lưu trữ
-    status: ''
+    title: Storage Efficiency
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -819,8 +819,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-009
-    title: So sánh token trước sau
-    status: ''
+    title: Constant-Time Token Comparison
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -828,8 +828,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-format-010
-    title: Kiểm tra token hợp lệ
-    status: ''
+    title: Checking Token Well-Formedness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -837,11 +837,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-introspection
-  title: Token introspection
+  title: Token Introspection
   childs:
   - slug: token-introspection-001
-    title: Introspection là gì
-    status: ''
+    title: What Introspection Is
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -850,7 +850,7 @@ menu:
     summary: ''
   - slug: token-introspection-002
     title: RFC 7662
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -858,8 +858,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-003
-    title: Gửi token để kiểm tra
-    status: ''
+    title: Submitting Tokens for Inspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -867,8 +867,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-004
-    title: Xác thực request introspection
-    status: ''
+    title: Authenticating Introspection Requests
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -876,8 +876,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-005
-    title: Response introspection
-    status: ''
+    title: Introspection Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -885,8 +885,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-006
-    title: Token active hay inactive
-    status: ''
+    title: Active vs. Inactive Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -894,8 +894,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-007
-    title: Introspection theo resource
-    status: ''
+    title: Resource-Scoped Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -903,8 +903,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-008
-    title: Introspection theo audience
-    status: ''
+    title: Audience-Scoped Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -912,8 +912,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-009
-    title: Giới hạn introspection
-    status: ''
+    title: Introspection Limits
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -921,8 +921,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-introspection-010
-    title: Audit introspection
-    status: ''
+    title: Auditing Introspection Calls
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -930,11 +930,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: introspection-response
-  title: Introspection response
+  title: Introspection Response
   childs:
   - slug: introspection-response-001
-    title: Trường active
-    status: ''
+    title: The active Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -942,8 +942,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-002
-    title: Trường scope
-    status: ''
+    title: The scope Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -951,8 +951,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-003
-    title: Trường client_id
-    status: ''
+    title: The client_id Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -960,8 +960,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-004
-    title: Trường username
-    status: ''
+    title: The username Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -969,8 +969,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-005
-    title: Trường token_type
-    status: ''
+    title: The token_type Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -978,8 +978,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-006
-    title: Trường exp
-    status: ''
+    title: The exp Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -987,8 +987,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-007
-    title: Trường iat
-    status: ''
+    title: The iat Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -996,8 +996,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-008
-    title: Trường nbf
-    status: ''
+    title: The nbf Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1005,8 +1005,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-009
-    title: Trường sub
-    status: ''
+    title: The sub Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1014,8 +1014,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-response-010
-    title: Trường aud và iss
-    status: ''
+    title: The aud and iss Fields
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1023,11 +1023,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-validation
-  title: Token validation
+  title: Token Validation
   childs:
   - slug: token-validation-001
-    title: Kiểm tra token rỗng
-    status: ''
+    title: Checking for Empty Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1035,8 +1035,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-002
-    title: Kiểm tra token sai format
-    status: ''
+    title: Checking for Malformed Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1044,8 +1044,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-003
-    title: Kiểm tra token active
-    status: ''
+    title: Checking Active Status
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1053,8 +1053,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-004
-    title: Kiểm tra thời hạn
-    status: ''
+    title: Checking Expiration Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1062,8 +1062,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-005
-    title: Kiểm tra not-before
-    status: ''
+    title: Checking Not-Before Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1071,8 +1071,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-006
-    title: Kiểm tra issuer
-    status: ''
+    title: Checking the Issuer
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1080,8 +1080,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-007
-    title: Kiểm tra issuer và audience
-    status: ''
+    title: Checking Issuer and Audience Together
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1089,8 +1089,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-008
-    title: Kiểm tra token type
-    status: ''
+    title: Checking Token Type
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1098,8 +1098,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-009
-    title: Xác minh scope hiệu lực
-    status: ''
+    title: Validating Effective Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1107,8 +1107,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-validation-010
-    title: Kết luận validation
-    status: ''
+    title: Validation Decision Summary
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1116,11 +1116,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-state
-  title: Token state
+  title: Token State
   childs:
   - slug: token-state-001
-    title: Trạng thái active
-    status: ''
+    title: Active State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1128,8 +1128,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-002
-    title: Trạng thái expired
-    status: ''
+    title: Expired State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1137,8 +1137,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-003
-    title: Trạng thái revoked
-    status: ''
+    title: Revoked State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1146,8 +1146,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-004
-    title: Trạng thái unknown
-    status: ''
+    title: Unknown State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1155,8 +1155,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-005
-    title: Trạng thái suspended
-    status: ''
+    title: Suspended State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1164,8 +1164,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-006
-    title: Trạng thái client disabled
-    status: ''
+    title: Client-Disabled State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1173,8 +1173,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-007
-    title: Thay đổi trạng thái
-    status: ''
+    title: State Transitions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1182,8 +1182,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-008
-    title: Nguồn sự thật về trạng thái
-    status: ''
+    title: Source of Truth for Token State
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1191,8 +1191,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-009
-    title: Đồng bộ trạng thái
-    status: ''
+    title: State Synchronization
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1200,8 +1200,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-state-010
-    title: Xử lý trạng thái không rõ
-    status: ''
+    title: Handling Unknown States
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1209,11 +1209,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-metadata
-  title: Token metadata
+  title: Token Metadata
   childs:
   - slug: token-metadata-001
-    title: Metadata của token
-    status: ''
+    title: Token Metadata Overview
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1221,8 +1221,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-metadata-002
-    title: Audience metadata
-    status: ''
+    title: Audience Metadata
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1230,8 +1230,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-metadata-003
-    title: Client identifier
-    status: ''
+    title: Client Identifier
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1240,7 +1240,7 @@ menu:
     summary: ''
   - slug: token-metadata-004
     title: Username
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1249,7 +1249,7 @@ menu:
     summary: ''
   - slug: token-metadata-005
     title: Issuer
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1257,8 +1257,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-metadata-006
-    title: Audience field
-    status: ''
+    title: Audience Field
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1266,8 +1266,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-metadata-007
-    title: Issued-at time
-    status: ''
+    title: Issued-At Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1275,8 +1275,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-metadata-008
-    title: Expiration time
-    status: ''
+    title: Expiration Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1284,8 +1284,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-metadata-009
-    title: Not-before time
-    status: ''
+    title: Not-Before Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1293,8 +1293,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-metadata-010
-    title: Token type
-    status: ''
+    title: Token Type
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1302,11 +1302,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: opaque-token-scope
-  title: Scope
+  title: Scopes
   childs:
   - slug: opaque-token-scope-001
-    title: Scope là gì
-    status: ''
+    title: What a Scope Is
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1314,8 +1314,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-002
-    title: Scope được yêu cầu
-    status: ''
+    title: Requested Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1323,8 +1323,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-003
-    title: Scope đã cấp
-    status: ''
+    title: Granted Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1332,8 +1332,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-004
-    title: Scope theo API
-    status: ''
+    title: Per-API Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1341,8 +1341,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-005
-    title: Scope theo thao tác
-    status: ''
+    title: Operation-Level Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1350,8 +1350,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-006
-    title: Scope dạng read
-    status: ''
+    title: Read Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1359,8 +1359,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-007
-    title: Scope dạng write
-    status: ''
+    title: Write Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1368,8 +1368,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-008
-    title: Scope mặc định
-    status: ''
+    title: Default Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1377,8 +1377,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-009
-    title: Kiểm tra scope quyền
-    status: ''
+    title: Checking Permission Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1386,8 +1386,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-scope-010
-    title: Kiểm tra scope
-    status: ''
+    title: Validating Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1398,8 +1398,8 @@ menu:
   title: Audience
   childs:
   - slug: audience-001
-    title: Audience là gì
-    status: ''
+    title: What Audience Means
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1407,8 +1407,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-002
-    title: Resource identifier
-    status: ''
+    title: Resource Identifier
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1416,8 +1416,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-003
-    title: Audience của API
-    status: ''
+    title: API Audience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1425,8 +1425,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-004
-    title: Audience của gateway
-    status: ''
+    title: Gateway Audience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1434,8 +1434,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-005
-    title: Token dùng sai audience
-    status: ''
+    title: Tokens Used with the Wrong Audience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1443,8 +1443,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-006
-    title: Nhiều audience
-    status: ''
+    title: Multiple Audiences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1452,8 +1452,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-007
-    title: Audience và scope
-    status: ''
+    title: Audience vs. Scope
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1461,8 +1461,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-008
-    title: Xác minh audience
-    status: ''
+    title: Verifying Audience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1470,8 +1470,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-009
-    title: Chính sách audience
-    status: ''
+    title: Audience Policies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1479,8 +1479,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: audience-010
-    title: Tài liệu audience
-    status: ''
+    title: Documenting Audiences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1488,11 +1488,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: client-authentication
-  title: Client authentication
+  title: Client Authentication
   childs:
   - slug: client-authentication-001
-    title: Xác thực confidential client
-    status: ''
+    title: Authenticating Confidential Clients
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1500,8 +1500,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-002
-    title: Client secret
-    status: ''
+    title: Client Secret
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1509,8 +1509,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-003
-    title: Private key JWT
-    status: ''
+    title: Private Key JWT
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1518,8 +1518,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-004
-    title: mTLS client authentication
-    status: ''
+    title: mTLS Client Authentication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1527,8 +1527,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-005
-    title: Basic authentication
-    status: ''
+    title: Basic Authentication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1536,8 +1536,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-006
-    title: Post authentication
-    status: ''
+    title: Form POST Authentication
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1545,8 +1545,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-007
-    title: Credential rotation
-    status: ''
+    title: Credential Rotation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1554,8 +1554,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-008
-    title: Credential storage
-    status: ''
+    title: Credential Storage
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1563,8 +1563,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-009
-    title: Client không tin cậy
-    status: ''
+    title: Untrusted Clients
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1572,8 +1572,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: client-authentication-010
-    title: Lỗi xác thực client
-    status: ''
+    title: Client Authentication Failures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1581,11 +1581,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: bearer-token
-  title: Bearer token
+  title: Bearer Tokens
   childs:
   - slug: bearer-token-001
-    title: Bearer token là gì
-    status: ''
+    title: What a Bearer Token Is
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1593,8 +1593,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-002
-    title: Authorization header
-    status: ''
+    title: Authorization Header
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1602,8 +1602,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-003
-    title: Token trong cookie
-    status: ''
+    title: Tokens in Cookies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1611,8 +1611,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-004
-    title: Token trong query parameter
-    status: ''
+    title: Tokens in Query Parameters
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1620,8 +1620,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-005
-    title: Không gửi token qua URL
-    status: ''
+    title: Never Sending Tokens in URLs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1629,8 +1629,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-006
-    title: TLS khi truyền token
-    status: ''
+    title: TLS for Token Transport
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1638,8 +1638,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-007
-    title: Proxy và header
-    status: ''
+    title: Proxies and Headers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1647,8 +1647,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-008
-    title: Token trong log
-    status: ''
+    title: Tokens in Logs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1656,8 +1656,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-009
-    title: Token trong browser
-    status: ''
+    title: Tokens in Browsers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1665,8 +1665,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-010
-    title: Quy tắc truyền token
-    status: ''
+    title: Token Transmission Rules
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1674,11 +1674,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-storage
-  title: Token storage
+  title: Token Storage
   childs:
   - slug: token-storage-001
-    title: Lưu token phía server
-    status: ''
+    title: Server-Side Token Storage
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1686,8 +1686,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-002
-    title: Database token store
-    status: ''
+    title: Database Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1695,8 +1695,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-003
-    title: Cache token store
-    status: ''
+    title: Cache Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1704,8 +1704,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-004
-    title: Key-value token store
-    status: ''
+    title: Key-Value Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1713,8 +1713,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-005
-    title: Hash token khi lưu
-    status: ''
+    title: Hashing Tokens Before Storage
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1722,8 +1722,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-006
-    title: Mã hóa dữ liệu lưu
-    status: ''
+    title: Encrypting Stored Data
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1731,8 +1731,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-007
-    title: TTL bản ghi
-    status: ''
+    title: Record TTL
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1740,8 +1740,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-008
-    title: Index token
-    status: ''
+    title: Token Indexing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1749,8 +1749,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-009
-    title: Phân vùng token store
-    status: ''
+    title: Partitioning the Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1758,8 +1758,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-storage-010
-    title: Sao lưu token store
-    status: ''
+    title: Backing Up the Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1770,8 +1770,8 @@ menu:
   title: Expiration
   childs:
   - slug: expiration-001
-    title: Thời hạn access token
-    status: ''
+    title: Access Token Lifetime
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1779,8 +1779,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-002
-    title: Thời hạn refresh token
-    status: ''
+    title: Refresh Token Lifetime
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1788,8 +1788,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-003
-    title: Expiring token
-    status: ''
+    title: Expiring Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1797,8 +1797,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-004
-    title: Clock skew
-    status: ''
+    title: Clock Skew
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1806,8 +1806,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-005
-    title: Thời gian server
-    status: ''
+    title: Server Time
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1815,8 +1815,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-006
-    title: Token gần hết hạn
-    status: ''
+    title: Soon-to-Expire Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1824,8 +1824,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-007
-    title: Gia hạn trước hạn
-    status: ''
+    title: Proactive Renewal Before Expiration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1833,8 +1833,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-008
-    title: Từ chối token hết hạn
-    status: ''
+    title: Rejecting Expired Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1842,8 +1842,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-009
-    title: Chọn thời hạn phù hợp
-    status: ''
+    title: Choosing Appropriate Lifetimes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1851,8 +1851,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: expiration-010
-    title: Kiểm thử thời hạn
-    status: ''
+    title: Testing Expiration Behavior
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1863,8 +1863,8 @@ menu:
   title: Revocation
   childs:
   - slug: revocation-001
-    title: Token revocation là gì
-    status: ''
+    title: What Token Revocation Is
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1872,8 +1872,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-002
-    title: Endpoint thu hồi
-    status: ''
+    title: Revocation Endpoint
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1881,8 +1881,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-003
-    title: Thu hồi bởi người dùng
-    status: ''
+    title: User-Initiated Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1890,8 +1890,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-004
-    title: Thu hồi bởi admin
-    status: ''
+    title: Admin-Initiated Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1899,8 +1899,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-005
-    title: Thu hồi khi logout
-    status: ''
+    title: Revocation on Logout
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1908,8 +1908,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-006
-    title: Thu hồi khi đổi mật khẩu
-    status: ''
+    title: Revocation on Password Change
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1917,8 +1917,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-007
-    title: Thu hồi khi phát hiện rủi ro
-    status: ''
+    title: Revocation on Risk Detection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1926,8 +1926,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-008
-    title: Thu hồi client
-    status: ''
+    title: Revoking Client Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1935,8 +1935,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-009
-    title: Propagation revocation
-    status: ''
+    title: Revocation Propagation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1944,8 +1944,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: revocation-010
-    title: Kiểm tra sau revocation
-    status: ''
+    title: Post-Revocation Verification
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1956,8 +1956,8 @@ menu:
   title: Rotation
   childs:
   - slug: rotation-001
-    title: Token rotation là gì
-    status: ''
+    title: What Token Rotation Is
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1965,8 +1965,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-002
-    title: Refresh token rotation
-    status: ''
+    title: Refresh Token Rotation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1974,8 +1974,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-003
-    title: Client secret rotation
-    status: ''
+    title: Client Secret Rotation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1983,8 +1983,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-004
-    title: Khóa ký rotation
-    status: ''
+    title: Signing Key Rotation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -1992,8 +1992,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-005
-    title: Rotation token store
-    status: ''
+    title: Token Store Rotation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2001,8 +2001,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-006
-    title: Grace period
-    status: ''
+    title: Grace Periods
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2010,8 +2010,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-007
-    title: Phát hiện reuse
-    status: ''
+    title: Reuse Detection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2019,8 +2019,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-008
-    title: Rollback rotation
-    status: ''
+    title: Rolling Back Rotation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2028,8 +2028,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-009
-    title: Lịch rotation
-    status: ''
+    title: Rotation Schedules
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2037,8 +2037,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: rotation-010
-    title: Kiểm thử rotation
-    status: ''
+    title: Testing Rotation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2046,11 +2046,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: replay-protection
-  title: Replay protection
+  title: Replay Protection
   childs:
   - slug: replay-protection-001
-    title: Replay attack
-    status: ''
+    title: Replay Attacks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2058,8 +2058,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-002
-    title: Token bị dùng lại
-    status: ''
+    title: Token Reuse
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2067,8 +2067,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-003
-    title: Giới hạn thời gian dùng
-    status: ''
+    title: Limiting Usage Windows
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2076,8 +2076,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-004
-    title: Giới hạn audience
-    status: ''
+    title: Restricting Audience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2085,8 +2085,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-005
-    title: Nonce
-    status: ''
+    title: Nonces
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2094,8 +2094,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-006
-    title: Ngăn replay bằng binding
-    status: ''
+    title: Preventing Replay with Binding
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2103,8 +2103,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-007
-    title: Phát hiện bất thường
-    status: ''
+    title: Anomaly Detection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2112,8 +2112,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-008
-    title: Vô hiệu token nghi ngờ
-    status: ''
+    title: Invalidating Suspected Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2121,8 +2121,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-009
-    title: Rate limit validation
-    status: ''
+    title: Rate-Limiting Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2130,8 +2130,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: replay-protection-010
-    title: Điều tra replay
-    status: ''
+    title: Investigating Replay Incidents
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2139,11 +2139,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-binding
-  title: Token binding
+  title: Token Binding
   childs:
   - slug: token-binding-001
-    title: Khái niệm token binding
-    status: ''
+    title: Token Binding Concepts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2151,8 +2151,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-002
-    title: mTLS-bound token
-    status: ''
+    title: mTLS-Bound Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2160,8 +2160,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-003
-    title: DPoP-bound token
-    status: ''
+    title: DPoP-Bound Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2169,8 +2169,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-004
-    title: Thiết bị sở hữu khóa
-    status: ''
+    title: Client Key Possession
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2178,8 +2178,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-005
-    title: Proof of possession
-    status: ''
+    title: Proof of Possession
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2187,8 +2187,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-006
-    title: Bearer và sender-constrained
-    status: ''
+    title: Bearer vs. Sender-Constrained Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2196,8 +2196,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-007
-    title: Kiểm tra binding
-    status: ''
+    title: Verifying Token Binding
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2205,8 +2205,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-008
-    title: Tương thích client
-    status: ''
+    title: Client Compatibility
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2214,8 +2214,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-009
-    title: Đánh đổi triển khai
-    status: ''
+    title: Implementation Trade-offs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2223,8 +2223,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-binding-010
-    title: Kiểm thử binding
-    status: ''
+    title: Testing Token Binding
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2232,11 +2232,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: threat-model
-  title: Threat model
+  title: Threat Model
   childs:
   - slug: threat-model-001
-    title: Tài sản cần bảo vệ
-    status: ''
+    title: Assets to Protect
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2244,8 +2244,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-002
-    title: Kẻ tấn công tiềm năng
-    status: ''
+    title: Potential Attackers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2253,8 +2253,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-003
-    title: Token theft
-    status: ''
+    title: Token Theft
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2262,8 +2262,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-004
-    title: Token replay
-    status: ''
+    title: Token Replay
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2271,8 +2271,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-005
-    title: Introspection abuse
-    status: ''
+    title: Introspection Abuse
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2280,8 +2280,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-006
-    title: Client compromise
-    status: ''
+    title: Client Compromise
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2289,8 +2289,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-007
-    title: Resource server compromise
-    status: ''
+    title: Resource Server Compromise
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2298,8 +2298,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-008
-    title: Authorization server compromise
-    status: ''
+    title: Authorization Server Compromise
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2307,8 +2307,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-009
-    title: Biên giới tin cậy
-    status: ''
+    title: Trust Boundaries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2316,8 +2316,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: threat-model-010
-    title: Ma trận rủi ro
-    status: ''
+    title: Risk Matrix
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2325,11 +2325,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-leakage
-  title: Token leakage
+  title: Token Leakage
   childs:
   - slug: token-leakage-001
-    title: Rò rỉ trong log
-    status: ''
+    title: Leakage in Logs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2337,8 +2337,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-002
-    title: Rò rỉ trong URL
-    status: ''
+    title: Leakage in URLs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2346,8 +2346,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-003
-    title: Rò rỉ trong referrer
-    status: ''
+    title: Leakage in Referrers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2355,8 +2355,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-004
-    title: Rò rỉ trong exception
-    status: ''
+    title: Leakage in Exceptions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2364,8 +2364,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-005
-    title: Rò rỉ trong trace
-    status: ''
+    title: Leakage in Traces
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2373,8 +2373,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-006
-    title: Rò rỉ trong browser history
-    status: ''
+    title: Leakage in Browser History
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2382,8 +2382,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-007
-    title: Rò rỉ qua proxy
-    status: ''
+    title: Leakage Through Proxies
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2391,8 +2391,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-008
-    title: Mask token
-    status: ''
+    title: Masking Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2400,8 +2400,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-009
-    title: Xóa token khỏi dữ liệu chẩn đoán
-    status: ''
+    title: Stripping Tokens from Diagnostics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2409,8 +2409,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-leakage-010
-    title: Quy trình xử lý rò rỉ
-    status: ''
+    title: Leakage Incident Response
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2421,8 +2421,8 @@ menu:
   title: Privacy
   childs:
   - slug: opaque-token-privacy-001
-    title: Dữ liệu nhận dạng trong token
-    status: ''
+    title: Identifying Data in Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2430,8 +2430,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-002
-    title: Opaque token và riêng tư
-    status: ''
+    title: Opaque Tokens and Privacy
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2439,8 +2439,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-003
-    title: Metadata introspection
-    status: ''
+    title: Introspection Metadata Privacy
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2448,8 +2448,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-004
-    title: Minimize response
-    status: ''
+    title: Minimizing Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2457,8 +2457,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-005
-    title: Ẩn username
-    status: ''
+    title: Hiding Usernames
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2466,8 +2466,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-006
-    title: Ẩn client information
-    status: ''
+    title: Hiding Client Information
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2475,8 +2475,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-007
-    title: Retention metadata
-    status: ''
+    title: Metadata Retention
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2484,8 +2484,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-008
-    title: Quyền truy cập audit
-    status: ''
+    title: Audit Access Controls
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2493,8 +2493,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-009
-    title: Xóa dữ liệu theo chính sách
-    status: ''
+    title: Policy-Driven Data Deletion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2502,8 +2502,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-privacy-010
-    title: Đánh giá privacy
-    status: ''
+    title: Privacy Impact Assessment
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2514,8 +2514,8 @@ menu:
   title: Spring Security
   childs:
   - slug: spring-security-001
-    title: Resource Server trong Spring Security
-    status: ''
+    title: Resource Server in Spring Security
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2523,8 +2523,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-security-002
-    title: Opaque token support
-    status: ''
+    title: Opaque Token Support
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2533,7 +2533,7 @@ menu:
     summary: ''
   - slug: spring-security-003
     title: SecurityFilterChain
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2542,7 +2542,7 @@ menu:
     summary: ''
   - slug: spring-security-004
     title: BearerTokenAuthenticationFilter
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2551,7 +2551,7 @@ menu:
     summary: ''
   - slug: spring-security-005
     title: AuthenticationManager
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2560,7 +2560,7 @@ menu:
     summary: ''
   - slug: spring-security-006
     title: OpaqueTokenAuthenticationProvider
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2569,7 +2569,7 @@ menu:
     summary: ''
   - slug: spring-security-007
     title: OAuth2AuthenticatedPrincipal
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2578,7 +2578,7 @@ menu:
     summary: ''
   - slug: spring-security-008
     title: GrantedAuthority
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2587,7 +2587,7 @@ menu:
     summary: ''
   - slug: spring-security-009
     title: SecurityContext
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2595,8 +2595,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-security-010
-    title: Luồng xác thực Spring
-    status: ''
+    title: Spring Authentication Flow
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2604,11 +2604,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: spring-boot-configuration
-  title: Spring Boot configuration
+  title: Spring Boot Configuration
   childs:
   - slug: spring-boot-configuration-001
-    title: Bật opaque token resource server
-    status: ''
+    title: Enabling the Opaque Token Resource Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2617,7 +2617,7 @@ menu:
     summary: ''
   - slug: spring-boot-configuration-002
     title: Introspection URI
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2625,8 +2625,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-003
-    title: Introspection client ID
-    status: ''
+    title: Introspection Client ID
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2634,8 +2634,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-004
-    title: Introspection client secret
-    status: ''
+    title: Introspection Client Secret
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2643,8 +2643,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-005
-    title: Cấu hình theo properties
-    status: ''
+    title: Configuring via Properties
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2652,8 +2652,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-006
-    title: Cấu hình theo YAML
-    status: ''
+    title: Configuring via YAML
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2661,8 +2661,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-007
-    title: Cấu hình theo profile
-    status: ''
+    title: Profile-Specific Configuration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2670,8 +2670,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-008
-    title: Cấu hình bằng bean
-    status: ''
+    title: Bean-Based Configuration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2679,8 +2679,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-009
-    title: Secret trong môi trường
-    status: ''
+    title: Secrets in Environment Variables
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2688,8 +2688,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: spring-boot-configuration-010
-    title: Kiểm tra cấu hình Boot
-    status: ''
+    title: Verifying Spring Boot Configuration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2700,8 +2700,8 @@ menu:
   title: OpaqueTokenIntrospector
   childs:
   - slug: opaquetokenintrospector-001
-    title: OpaqueTokenIntrospector là gì
-    status: ''
+    title: What OpaqueTokenIntrospector Is
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2709,8 +2709,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-002
-    title: Gọi introspection token
-    status: ''
+    title: Invoking Token Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2719,7 +2719,7 @@ menu:
     summary: ''
   - slug: opaquetokenintrospector-003
     title: SpringOpaqueTokenIntrospector
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2727,8 +2727,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-004
-    title: Request tới introspection
-    status: ''
+    title: Sending Introspection Requests
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2736,8 +2736,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-005
-    title: Đọc introspection response
-    status: ''
+    title: Parsing Introspection Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2745,8 +2745,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-006
-    title: Tạo Authentication
-    status: ''
+    title: Creating Authentication Objects
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2754,8 +2754,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-007
-    title: Xử lý inactive token
-    status: ''
+    title: Handling Inactive Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2763,8 +2763,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-008
-    title: Tùy biến introspector
-    status: ''
+    title: Customizing the Introspector
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2772,8 +2772,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-009
-    title: Decorate introspector
-    status: ''
+    title: Decorating the Introspector
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2781,8 +2781,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaquetokenintrospector-010
-    title: Kiểm thử introspector
-    status: ''
+    title: Testing the Introspector
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2790,11 +2790,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: bearer-token-filter
-  title: Bearer token filter
+  title: Bearer Token Filter
   childs:
   - slug: bearer-token-filter-001
-    title: Đọc Authorization header
-    status: ''
+    title: Reading the Authorization Header
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2803,7 +2803,7 @@ menu:
     summary: ''
   - slug: bearer-token-filter-002
     title: BearerTokenResolver
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2811,8 +2811,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-003
-    title: Resolver mặc định
-    status: ''
+    title: Default Resolver
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2820,8 +2820,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-004
-    title: Resolver tùy biến
-    status: ''
+    title: Custom Resolver
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2829,8 +2829,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-005
-    title: Token thiếu
-    status: ''
+    title: Missing Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2838,8 +2838,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-006
-    title: Token sai scheme
-    status: ''
+    title: Invalid Authentication Schemes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2847,8 +2847,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-007
-    title: Token lặp header
-    status: ''
+    title: Duplicate Authorization Headers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2856,8 +2856,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-008
-    title: Filter chain order
-    status: ''
+    title: Filter Chain Order
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2865,8 +2865,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-009
-    title: Anonymous request
-    status: ''
+    title: Anonymous Requests
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2874,8 +2874,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: bearer-token-filter-010
-    title: Phân tích filter failure
-    status: ''
+    title: Diagnosing Filter Failures
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2883,11 +2883,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: principal-authority
-  title: Principal và authority
+  title: Principals and Authorities
   childs:
   - slug: principal-authority-001
-    title: Authentication principal
-    status: ''
+    title: Authentication Principal
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2895,8 +2895,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-002
-    title: Tên principal
-    status: ''
+    title: Principal Name
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2904,8 +2904,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-003
-    title: Attributes của principal
-    status: ''
+    title: Principal Attributes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2913,8 +2913,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-004
-    title: Scope thành authority
-    status: ''
+    title: Mapping Scopes to Authorities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2922,8 +2922,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-005
-    title: SCOPE_ prefix
-    status: ''
+    title: The SCOPE_ Prefix
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2931,8 +2931,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-006
-    title: Authority mapping
-    status: ''
+    title: Authority Mapping
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2940,8 +2940,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-007
-    title: Custom authority converter
-    status: ''
+    title: Custom Authority Converter
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2949,8 +2949,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-008
-    title: Principal trong controller
-    status: ''
+    title: Accessing Principal in Controllers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2958,8 +2958,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-009
-    title: Principal trong method security
-    status: ''
+    title: Accessing Principal in Method Security
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2967,8 +2967,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: principal-authority-010
-    title: Kiểm thử quyền
-    status: ''
+    title: Testing Authorization Rules
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2976,11 +2976,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: custom-introspector
-  title: Custom introspector
+  title: Custom Introspector
   childs:
   - slug: custom-introspector-001
-    title: Khi nào cần custom
-    status: ''
+    title: When a Custom Introspector Is Needed
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2988,8 +2988,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-002
-    title: Gọi HTTP client
-    status: ''
+    title: Calling via HTTP Client
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -2997,8 +2997,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-003
-    title: Gọi WebClient
-    status: ''
+    title: Calling via WebClient
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3006,8 +3006,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-004
-    title: Gọi RestClient
-    status: ''
+    title: Calling via RestClient
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3015,8 +3015,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-005
-    title: Parse response tùy biến
-    status: ''
+    title: Parsing Custom Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3024,8 +3024,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-006
-    title: Map lỗi introspection
-    status: ''
+    title: Mapping Introspection Errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3033,8 +3033,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-007
-    title: Thêm authority
-    status: ''
+    title: Adding Authorities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3042,8 +3042,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-008
-    title: Thêm principal attribute
-    status: ''
+    title: Adding Principal Attributes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3051,8 +3051,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-009
-    title: Bọc introspector chuẩn
-    status: ''
+    title: Wrapping the Standard Introspector
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3060,8 +3060,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: custom-introspector-010
-    title: Đảm bảo contract custom
-    status: ''
+    title: Preserving the Custom Contract
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3069,11 +3069,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: remote-call-resilience
-  title: Remote call resilience
+  title: Remote Call Resilience
   childs:
   - slug: remote-call-resilience-001
-    title: Timeout introspection
-    status: ''
+    title: Introspection Timeouts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3081,8 +3081,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-002
-    title: Connection timeout
-    status: ''
+    title: Connection Timeout
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3090,8 +3090,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-003
-    title: Read timeout
-    status: ''
+    title: Read Timeout
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3099,8 +3099,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-004
-    title: Retry introspection
-    status: ''
+    title: Retrying Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3108,8 +3108,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-005
-    title: Circuit breaker
-    status: ''
+    title: Circuit Breaker
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3118,7 +3118,7 @@ menu:
     summary: ''
   - slug: remote-call-resilience-006
     title: Bulkhead
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3126,8 +3126,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-007
-    title: Fallback an toàn
-    status: ''
+    title: Safe Fallbacks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3135,8 +3135,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-008
-    title: Rate limit introspection
-    status: ''
+    title: Rate-Limiting Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3144,8 +3144,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-009
-    title: Xử lý authorization server down
-    status: ''
+    title: Handling Authorization Server Downtime
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3153,8 +3153,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: remote-call-resilience-010
-    title: Kiểm thử resilience
-    status: ''
+    title: Testing Resilience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3162,11 +3162,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: introspection-caching
-  title: Introspection caching
+  title: Introspection Caching
   childs:
   - slug: introspection-caching-001
-    title: Vì sao cần cache
-    status: ''
+    title: Why Caching Is Needed
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3174,8 +3174,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-002
-    title: Cache active response
-    status: ''
+    title: Caching Active Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3183,8 +3183,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-003
-    title: Cache inactive response
-    status: ''
+    title: Caching Inactive Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3192,8 +3192,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-004
-    title: TTL cache
-    status: ''
+    title: Cache TTL
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3201,8 +3201,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-005
-    title: Invalidation khi revoke
-    status: ''
+    title: Invalidation on Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3210,8 +3210,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-006
-    title: Cache theo token hash
-    status: ''
+    title: Caching by Token Hash
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3219,8 +3219,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-007
-    title: Cache phân tán
-    status: ''
+    title: Distributed Caching
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3228,8 +3228,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-008
-    title: Rủi ro stale authorization
-    status: ''
+    title: Stale Authorization Risks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3237,8 +3237,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-009
-    title: Cache stampede
-    status: ''
+    title: Cache Stampede
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3246,8 +3246,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: introspection-caching-010
-    title: Đo hiệu quả cache
-    status: ''
+    title: Measuring Cache Effectiveness
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3255,11 +3255,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: multiple-resource-servers
-  title: Nhiều resource server
+  title: Multiple Resource Servers
   childs:
   - slug: multiple-resource-servers-001
-    title: Mô hình nhiều API
-    status: ''
+    title: Multi-API Architecture
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3267,8 +3267,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-002
-    title: Các resource server tham gia
-    status: ''
+    title: Participating Resource Servers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3276,8 +3276,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-003
-    title: Cấu hình introspection riêng
-    status: ''
+    title: Per-Server Introspection Configuration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3285,8 +3285,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-004
-    title: Audience riêng từng API
-    status: ''
+    title: Per-API Audiences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3294,8 +3294,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-005
-    title: Scope riêng từng API
-    status: ''
+    title: Per-API Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3303,8 +3303,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-006
-    title: Chia sẻ token store
-    status: ''
+    title: Sharing the Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3312,8 +3312,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-007
-    title: Cache giữa resource server
-    status: ''
+    title: Caching Across Resource Servers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3321,8 +3321,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-008
-    title: Đồng bộ revocation
-    status: ''
+    title: Synchronizing Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3330,8 +3330,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-009
-    title: Boundary giữa API
-    status: ''
+    title: Boundaries Between APIs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3339,8 +3339,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multiple-resource-servers-010
-    title: Kiểm thử multi-resource
-    status: ''
+    title: Testing Multi-Resource Setups
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3348,11 +3348,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: multi-tenant
-  title: Multi-tenant
+  title: Multi-Tenancy
   childs:
   - slug: multi-tenant-001
-    title: Tenant trong token
-    status: ''
+    title: Tenant Context in Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3360,8 +3360,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-002
-    title: Issuer theo tenant
-    status: ''
+    title: Per-Tenant Issuers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3369,8 +3369,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-003
-    title: Client theo tenant
-    status: ''
+    title: Per-Tenant Clients
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3378,8 +3378,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-004
-    title: Introspection theo tenant
-    status: ''
+    title: Per-Tenant Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3387,8 +3387,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-005
-    title: Scope theo tenant
-    status: ''
+    title: Per-Tenant Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3396,8 +3396,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-006
-    title: Audience theo tenant
-    status: ''
+    title: Per-Tenant Audiences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3405,8 +3405,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-007
-    title: Cô lập token store
-    status: ''
+    title: Isolating the Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3414,8 +3414,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-008
-    title: Cô lập cache
-    status: ''
+    title: Isolating Caches
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3423,8 +3423,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-009
-    title: Tránh nhầm tenant
-    status: ''
+    title: Preventing Tenant Confusion
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3432,8 +3432,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: multi-tenant-010
-    title: Kiểm thử tenant isolation
-    status: ''
+    title: Testing Tenant Isolation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3441,11 +3441,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: error-semantics
-  title: Error semantics
+  title: Error Semantics
   childs:
   - slug: error-semantics-001
     title: 401 Unauthorized
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3454,7 +3454,7 @@ menu:
     summary: ''
   - slug: error-semantics-002
     title: 403 Forbidden
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3462,8 +3462,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-003
-    title: Bearer token bị thiếu
-    status: ''
+    title: Missing Bearer Token
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3471,8 +3471,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-004
-    title: Token không hợp lệ
-    status: ''
+    title: Invalid Token
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3480,8 +3480,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-005
-    title: Token hết hạn
-    status: ''
+    title: Expired Token
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3489,8 +3489,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-006
-    title: Scope không đủ
-    status: ''
+    title: Insufficient Scope
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3498,8 +3498,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-007
-    title: Access token đã quá thời hạn
-    status: ''
+    title: Access Token Past Expiration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3507,8 +3507,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-008
-    title: Authorization server lỗi
-    status: ''
+    title: Authorization Server Errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3516,8 +3516,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-009
-    title: Response error nhất quán
-    status: ''
+    title: Consistent Error Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3525,8 +3525,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: error-semantics-010
-    title: Không lộ chi tiết nhạy cảm
-    status: ''
+    title: Avoiding Sensitive Detail Leakage
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3534,11 +3534,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: testing-opaque-token
-  title: Testing opaque token
+  title: Testing Opaque Tokens
   childs:
   - slug: testing-opaque-token-001
-    title: Kiểm thử token active
-    status: ''
+    title: Testing Active Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3546,8 +3546,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-002
-    title: Kiểm thử token inactive
-    status: ''
+    title: Testing Inactive Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3555,8 +3555,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-003
-    title: Kiểm thử token hết hạn
-    status: ''
+    title: Testing Expired Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3564,8 +3564,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-004
-    title: Kiểm thử scope
-    status: ''
+    title: Testing Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3573,8 +3573,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-005
-    title: Kiểm thử audience
-    status: ''
+    title: Testing Audience
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3582,8 +3582,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-006
-    title: Kiểm thử revocation
-    status: ''
+    title: Testing Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3591,8 +3591,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-007
-    title: Kiểm thử timeout
-    status: ''
+    title: Testing Timeouts
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3600,8 +3600,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-008
-    title: Kiểm thử retry
-    status: ''
+    title: Testing Retries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3609,8 +3609,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-009
-    title: Kiểm thử cache
-    status: ''
+    title: Testing Caching
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3618,8 +3618,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-opaque-token-010
-    title: Kiểm thử error response
-    status: ''
+    title: Testing Error Responses
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3630,8 +3630,8 @@ menu:
   title: Testing Spring Security
   childs:
   - slug: testing-spring-security-001
-    title: MockMvc với bearer token
-    status: ''
+    title: MockMvc with Bearer Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3639,8 +3639,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-002
-    title: WebTestClient với bearer token
-    status: ''
+    title: WebTestClient with Bearer Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3648,8 +3648,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-003
-    title: Mock introspection server
-    status: ''
+    title: Mock Introspection Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3658,7 +3658,7 @@ menu:
     summary: ''
   - slug: testing-spring-security-004
     title: TestSecurityContext
-    status: ''
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3666,8 +3666,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-005
-    title: Test method security
-    status: ''
+    title: Testing Method Security
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3675,8 +3675,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-006
-    title: Test authority mapping
-    status: ''
+    title: Testing Authority Mapping
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3684,8 +3684,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-007
-    title: Test custom introspector
-    status: ''
+    title: Testing Custom Introspectors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3693,8 +3693,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-008
-    title: Test filter chain
-    status: ''
+    title: Testing Filter Chains
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3702,8 +3702,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-009
-    title: Test multiple tenants
-    status: ''
+    title: Testing Multiple Tenants
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3711,8 +3711,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: testing-spring-security-010
-    title: Test integration end-to-end
-    status: ''
+    title: End-to-End Integration Testing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3723,8 +3723,8 @@ menu:
   title: Observability
   childs:
   - slug: observability-001
-    title: Metric introspection
-    status: ''
+    title: Introspection Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3732,8 +3732,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-002
-    title: Metric token active
-    status: ''
+    title: Active Token Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3741,8 +3741,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-003
-    title: Metric token inactive
-    status: ''
+    title: Inactive Token Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3750,8 +3750,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-004
-    title: Metric latency
-    status: ''
+    title: Latency Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3759,8 +3759,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-005
-    title: Metric timeout
-    status: ''
+    title: Timeout Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3768,8 +3768,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-006
-    title: Metric cache hit
-    status: ''
+    title: Cache Hit Metrics
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3777,8 +3777,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-007
-    title: Trace request validation
-    status: ''
+    title: Tracing Request Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3786,8 +3786,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-008
-    title: Log không chứa token
-    status: ''
+    title: Keeping Tokens Out of Logs
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3795,8 +3795,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-009
-    title: Audit revocation
-    status: ''
+    title: Auditing Revocations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3804,8 +3804,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: observability-010
-    title: Alert authorization server
-    status: ''
+    title: Alerting on Authorization Server Health
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3816,8 +3816,8 @@ menu:
   title: Performance
   childs:
   - slug: performance-001
-    title: Chi phí remote introspection
-    status: ''
+    title: Remote Introspection Overhead
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3825,8 +3825,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-002
-    title: Latency xác thực request
-    status: ''
+    title: Request Validation Latency
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3834,8 +3834,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-003
-    title: Throughput resource server
-    status: ''
+    title: Resource Server Throughput
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3843,8 +3843,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-004
-    title: Connection pooling
-    status: ''
+    title: Connection Pooling
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3852,8 +3852,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-005
-    title: Cache hit ratio
-    status: ''
+    title: Cache Hit Ratio
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3861,8 +3861,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-006
-    title: Payload introspection
-    status: ''
+    title: Introspection Payload Size
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3870,8 +3870,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-007
-    title: Batch không phù hợp
-    status: ''
+    title: Why Batching Does Not Fit
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3879,8 +3879,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-008
-    title: Parallel request
-    status: ''
+    title: Parallel Requests
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3888,8 +3888,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-009
-    title: Load test validation
-    status: ''
+    title: Load Testing Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3897,8 +3897,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: performance-010
-    title: Tối ưu đường đi token
-    status: ''
+    title: Optimizing the Token Hot Path
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3909,8 +3909,8 @@ menu:
   title: Operations
   childs:
   - slug: operations-001
-    title: Cấu hình production
-    status: ''
+    title: Production Configuration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3918,8 +3918,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-002
-    title: Quản lý secret
-    status: ''
+    title: Secret Management
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3927,8 +3927,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-003
-    title: Quản lý certificate
-    status: ''
+    title: Certificate Management
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3936,8 +3936,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-004
-    title: Theo dõi token store
-    status: ''
+    title: Monitoring the Token Store
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3945,8 +3945,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-005
-    title: Theo dõi introspection
-    status: ''
+    title: Monitoring Introspection
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3954,8 +3954,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-006
-    title: Runbook authorization server
-    status: ''
+    title: Authorization Server Runbook
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3963,8 +3963,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-007
-    title: Runbook resource server
-    status: ''
+    title: Resource Server Runbook
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3972,8 +3972,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-008
-    title: Xử lý revoke khẩn cấp
-    status: ''
+    title: Handling Emergency Revocations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3981,8 +3981,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-009
-    title: Backup và restore
-    status: ''
+    title: Backup and Restore
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -3990,8 +3990,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: operations-010
-    title: Kiểm tra sau triển khai
-    status: ''
+    title: Post-Deployment Verification
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4002,8 +4002,8 @@ menu:
   title: Migration
   childs:
   - slug: migration-001
-    title: Chuyển từ JWT sang opaque
-    status: ''
+    title: Migrating from JWT to Opaque Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4011,8 +4011,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-002
-    title: Chuyển từ opaque sang JWT
-    status: ''
+    title: Migrating from Opaque Tokens to JWT
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4020,8 +4020,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-003
-    title: Dual validation
-    status: ''
+    title: Dual Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4029,8 +4029,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-004
-    title: Dual issuance
-    status: ''
+    title: Dual Issuance
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4038,8 +4038,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-005
-    title: Chuyển client từng bước
-    status: ''
+    title: Incremental Client Migration
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4047,8 +4047,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-006
-    title: Chuyển resource server
-    status: ''
+    title: Migrating Resource Servers
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4056,8 +4056,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-007
-    title: Đối soát quyền
-    status: ''
+    title: Reconciling Permissions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4065,8 +4065,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-008
-    title: Rollback migration
-    status: ''
+    title: Rolling Back Migrations
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4074,8 +4074,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-009
-    title: Ngừng format cũ
-    status: ''
+    title: Deprecating Legacy Formats
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4083,8 +4083,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: migration-010
-    title: Kiểm thử tương thích
-    status: ''
+    title: Compatibility Testing
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4092,11 +4092,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: anti-pattern-token
-  title: Anti-pattern token
+  title: Token Anti-Patterns
   childs:
   - slug: anti-pattern-token-001
-    title: Lưu token dạng plaintext
-    status: ''
+    title: Storing Tokens in Plaintext
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4104,8 +4104,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-002
-    title: Gửi token qua query
-    status: ''
+    title: Sending Tokens in Query Strings
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4113,8 +4113,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-003
-    title: Log toàn bộ token
-    status: ''
+    title: Logging Full Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4122,8 +4122,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-004
-    title: Cache quá lâu
-    status: ''
+    title: Caching for Too Long
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4131,8 +4131,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-005
-    title: Không kiểm tra audience
-    status: ''
+    title: Skipping Audience Validation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4140,8 +4140,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-006
-    title: Không giới hạn scope
-    status: ''
+    title: Unbounded Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4149,8 +4149,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-007
-    title: Retry không giới hạn
-    status: ''
+    title: Unbounded Retries
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4158,8 +4158,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-008
-    title: Dùng token sau revocation
-    status: ''
+    title: Accepting Tokens After Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4167,8 +4167,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-009
-    title: Ẩn lỗi authorization server
-    status: ''
+    title: Swallowing Authorization Server Errors
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4176,8 +4176,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: anti-pattern-token-010
-    title: Dùng opaque token không có lý do
-    status: ''
+    title: Using Opaque Tokens Without Justification
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4185,11 +4185,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: token-security-design
-  title: Thiết kế token security
+  title: Token Security Design
   childs:
   - slug: token-security-design-001
-    title: Xác định tài sản bảo vệ
-    status: ''
+    title: Identifying Protected Assets
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4197,8 +4197,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-002
-    title: Chọn loại token
-    status: ''
+    title: Choosing the Token Type
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4206,8 +4206,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-003
-    title: Chọn thời hạn
-    status: ''
+    title: Choosing Token Lifetimes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4215,8 +4215,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-004
-    title: Chọn scope
-    status: ''
+    title: Designing Scopes
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4224,8 +4224,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-005
-    title: Chọn audience
-    status: ''
+    title: Designing Audiences
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4233,8 +4233,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-006
-    title: Chọn cơ chế introspection
-    status: ''
+    title: Designing the Introspection Mechanism
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4242,8 +4242,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-007
-    title: Chọn cache
-    status: ''
+    title: Designing Caching
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4251,8 +4251,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-008
-    title: Chọn revocation
-    status: ''
+    title: Designing Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4260,8 +4260,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-009
-    title: Chọn khả năng quan sát
-    status: ''
+    title: Designing Observability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4269,8 +4269,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: token-security-design-010
-    title: Ghi lại quyết định
-    status: ''
+    title: Recording Architecture Decisions
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4278,11 +4278,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: practical-project
-  title: Dự án thực hành
+  title: Hands-On Project
   childs:
   - slug: practical-project-001
-    title: Tạo authorization server
-    status: ''
+    title: Building the Authorization Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4290,8 +4290,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-002
-    title: Phát hành opaque token
-    status: ''
+    title: Issuing Opaque Tokens
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4299,8 +4299,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-003
-    title: Lưu token an toàn
-    status: ''
+    title: Storing Tokens Securely
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4308,8 +4308,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-004
-    title: Tạo introspection endpoint
-    status: ''
+    title: Creating the Introspection Endpoint
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4317,8 +4317,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-005
-    title: Cấu hình resource server
-    status: ''
+    title: Configuring the Resource Server
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4326,8 +4326,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-006
-    title: Ánh xạ scope thành authority
-    status: ''
+    title: Mapping Scopes to Authorities
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4335,8 +4335,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-007
-    title: Thêm revocation
-    status: ''
+    title: Adding Token Revocation
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4344,8 +4344,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-008
-    title: Thêm cache introspection
-    status: ''
+    title: Adding Introspection Caching
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4353,8 +4353,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-009
-    title: Thêm kiểm thử bảo mật
-    status: ''
+    title: Adding Security Tests
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4362,8 +4362,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-010
-    title: Thêm observability
-    status: ''
+    title: Adding Observability
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4371,8 +4371,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: practical-project-011
-    title: Viết runbook vận hành
-    status: ''
+    title: Writing Operational Runbooks
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4380,11 +4380,11 @@ menu:
     applicationValue: ''
     summary: ''
 - slug: opaque-token-summary
-  title: Tổng kết opaque token
+  title: Opaque Token Summary
   childs:
   - slug: opaque-token-summary-001
-    title: Bản đồ khái niệm
-    status: ''
+    title: Concept Map
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4392,8 +4392,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-summary-002
-    title: Luồng từ client đến resource
-    status: ''
+    title: End-to-End Client-to-Resource Flow
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4401,8 +4401,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-summary-003
-    title: Checklist validation
-    status: ''
+    title: Validation Checklist
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4410,8 +4410,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-summary-004
-    title: Checklist bảo mật
-    status: ''
+    title: Security Checklist
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4419,8 +4419,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-summary-005
-    title: Checklist vận hành
-    status: ''
+    title: Operations Checklist
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''
@@ -4428,8 +4428,8 @@ menu:
     applicationValue: ''
     summary: ''
   - slug: opaque-token-summary-006
-    title: Bước học tiếp theo
-    status: ''
+    title: Next Learning Steps
+    status: TRANSLATE
     difficult: ''
     focus: ''
     problemSolved: ''

@@ -1,4 +1,4 @@
-# Build a writable management endpoint and security test suite
+# Building a custom @WriteOperation endpoint with security tests
 
 ## 1. Practice goal and boundaries
 

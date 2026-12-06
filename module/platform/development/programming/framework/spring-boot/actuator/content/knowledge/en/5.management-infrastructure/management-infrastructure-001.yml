@@ -1,3 +1,3 @@
-menuLevel1: Hạ tầng quản trị
-menuLevel2: Chạy Actuator trên cổng ứng dụng hoặc cổng quản trị riêng
+menuLevel1: Management Server and Networking
+menuLevel2: Running Actuator on the main port vs. a dedicated management port
 status: TRANSLATE

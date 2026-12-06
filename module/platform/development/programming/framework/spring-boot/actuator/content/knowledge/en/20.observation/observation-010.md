@@ -1,4 +1,4 @@
-# Propagating Context Across Threads, Async Tasks, and Reactor
+# Propagating observation context across threads, async, and Reactor
 
 ## 1. Why Does Switching Threads Lose the Relationship Between Operations?
 

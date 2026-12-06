@@ -1,4 +1,4 @@
-# Managing Spring Boot, Spring Data, and Hibernate Versions with BOM
+# Managing Spring Boot, Spring Data, and Hibernate versions with BOM
 
 ## Objectives
 

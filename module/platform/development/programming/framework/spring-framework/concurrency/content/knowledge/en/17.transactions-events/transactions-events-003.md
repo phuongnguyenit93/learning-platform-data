@@ -1,4 +1,4 @@
-# Producer Commit Timing and the Risk of Consumers Reading Incomplete Data
+# Caller Commit Timing and Stale or Uncommitted Reads in Workers
 
 > **Module:** Spring Framework – concurrency  
 > **Topic:** Transactions and Events  

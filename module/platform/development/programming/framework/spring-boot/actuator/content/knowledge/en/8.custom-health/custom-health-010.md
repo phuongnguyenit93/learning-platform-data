@@ -1,4 +1,4 @@
-# Detecting Slow Checks and Avoiding Data-Mutating Operations
+# Spotting slow health checks and avoiding mutating operations
 
 ## 1. Observation Also Consumes Resources
 

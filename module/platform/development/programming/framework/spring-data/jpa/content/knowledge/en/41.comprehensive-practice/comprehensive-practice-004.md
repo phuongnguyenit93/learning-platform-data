@@ -1,4 +1,4 @@
-# Building Reports with Projections, Aggregations, and Accurate Pagination
+# Building reports with projections, aggregations, and accurate pagination
 
 A Spring Data JPA report often needs to retrieve a subset of data, compute grouped aggregations, and paginate the results. For a report to be both fast and accurate, three parts must be designed together:
 

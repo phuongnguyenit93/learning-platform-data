@@ -1,4 +1,4 @@
-# Reading Tomcat Metrics and Activation Conditions for Related Indicators
+# Tomcat metrics and prerequisites for enabling server stats
 
 A Servlet application can still serve HTTP normally without displaying Tomcat thread and connector metrics. Conversely, seeing a few session metrics does not prove every Tomcat metrics group has been fully activated.
 

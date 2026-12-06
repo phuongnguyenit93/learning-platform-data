@@ -1,4 +1,4 @@
-# Data Backfilling and Multi-Step Schema Change Strategies
+# Data backfills and multi-step expand-and-contract migrations
 
 When a Spring Data JPA application needs to alter the structure of a table holding a large dataset, modifying the schema and deploying code all at once can break older application instances, hold long table locks, or leave old and new data inconsistent. A safer approach is to break the change into smaller steps, keeping concurrently running application versions able to read and write data throughout the transition period.
 

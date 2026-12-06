@@ -1,4 +1,4 @@
-# IgnoreCase, AllIgnoreCase, and Their Impact on Indexes
+# IgnoreCase, AllIgnoreCase, and index impact
 
 Spring Data JPA supports case-insensitive queries through the `IgnoreCase` and `AllIgnoreCase` keywords in repository method names. They are commonly used when searching names, emails, or text codes that users may enter with varying uppercase/lowercase letters.
 

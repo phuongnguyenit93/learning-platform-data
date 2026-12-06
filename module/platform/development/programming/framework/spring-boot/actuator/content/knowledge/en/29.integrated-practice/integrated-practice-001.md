@@ -1,4 +1,4 @@
-# Build an application with health and info using a minimal exposed endpoint set
+# Building an app with health and info and minimal endpoint exposure
 
 ## 1. Practice goal and mental model
 

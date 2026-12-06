@@ -1,4 +1,4 @@
-# Exploring the Discovery Page and Links Between Endpoints
+# Using the discovery page and hypermedia endpoint links
 
 ## 1. What Problem Does the Discovery Page Solve?
 

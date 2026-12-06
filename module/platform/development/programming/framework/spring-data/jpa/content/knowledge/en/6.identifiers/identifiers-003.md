@@ -1,4 +1,4 @@
-# Comparing ID Generation Strategies: AUTO, IDENTITY, SEQUENCE, and TABLE
+# Comparing AUTO, IDENTITY, SEQUENCE, and TABLE generation strategies
 
 JPA provides four common primary key generation strategies via the **@GeneratedValue** annotation: **AUTO**, **IDENTITY**, **SEQUENCE**, and **TABLE**. They all help the application obtain key values for new entities, but how values are fetched, database requirements, insert batching capability, and concurrency costs differ significantly.
 

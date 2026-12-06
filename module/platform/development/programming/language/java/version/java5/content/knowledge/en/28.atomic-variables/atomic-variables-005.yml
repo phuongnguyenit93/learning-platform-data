@@ -1,3 +1,3 @@
-menuLevel1: Biến nguyên tử
-menuLevel2: Phân biệt incrementAndGet với getAndIncrement
-status: ''
+menuLevel1: Atomic Variables
+menuLevel2: Distinguishing incrementAndGet from getAndIncrement
+status: TRANSLATE

@@ -1,4 +1,4 @@
-# Dynamic Sorting, Query Parsers, and Version-Specific Limits
+# Dynamic sorting, query parsers, and version-specific limits
 
 Spring Data JPA lets you decide result ordering at repository call time using `Sort` or `Pageable`. This is useful when a screen allows users to sort by creation date, amount, status, or multiple columns at once. However, `Sort` does not accept arbitrary strings: sort properties must be valid for the entity or query aliases. For function expressions and native SQL, Spring Data also has to parse or rewrite the query to inject `ORDER BY` and generate a count query. That capability depends on query structure, parsers present on the classpath, and the Spring Data JPA version.
 

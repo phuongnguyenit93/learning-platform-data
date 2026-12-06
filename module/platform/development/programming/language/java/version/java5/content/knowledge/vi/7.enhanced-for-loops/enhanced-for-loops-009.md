@@ -835,7 +835,7 @@ while (it.hasPrevious()) {
 
 ## 16. Tài liệu chính thức
 
-- [Java Language Specification `14.14.2 — Enhanced for Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): ý nghĩa của for-each trên mảng và `Iterable`.
+- [Java Language Specification §14.14.2 — Enhanced for Statement](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.14.2): ý nghĩa của for-each trên mảng và `Iterable`.
 - [API `Iterable<T>` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html): hợp đồng iterator và khả năng duyệt.
 - [API `Iterator<E>` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Iterator.html): `hasNext`, `next`, `remove` và các điều kiện sử dụng.
 - [API `ListIterator<E>` — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ListIterator.html): duyệt hai chiều, chỉ số và sửa collection.

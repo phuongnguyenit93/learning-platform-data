@@ -1,4 +1,4 @@
-# Asynchronous Internal Events Do Not Replace Durable Queues
+# In-Memory Async Events Do Not Replace Durable Queues
 
 ## 1. The Distinction to Make: Decoupled Execution Timing vs. No Lost Work
 

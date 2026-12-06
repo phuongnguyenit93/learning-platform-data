@@ -1,4 +1,4 @@
-# Distinguishing Observability, Monitoring, and Troubleshooting
+# Distinguishing observability, monitoring, and incident diagnostics
 
 A Spring Boot application is still running, `/actuator/health` returns `UP`, yet users wait a long time to complete checkout. In that situation, you need to answer three different groups of questions: is the service meeting expectations; is there enough data to understand what is happening; and what evidence explains the delay?
 

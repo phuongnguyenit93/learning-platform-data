@@ -1,4 +1,4 @@
-# Safe Parameter Binding and Avoiding SQL Concatenation From Input
+# Safe parameter binding and preventing SQL injection
 
 ## Objectives
 

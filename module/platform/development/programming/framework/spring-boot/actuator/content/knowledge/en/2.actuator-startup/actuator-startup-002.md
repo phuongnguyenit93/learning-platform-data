@@ -1,4 +1,4 @@
-# Role of the actuator and actuator-autoconfigure modules
+# Roles of spring-boot-actuator and spring-boot-actuator-autoconfigure
 
 You add the Actuator dependency, start the application, and see several management access points appear. Behind that experience lie two tasks: providing the data types and execution code, and configuring them into components suited to the running application.
 

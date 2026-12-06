@@ -1,4 +1,4 @@
-# Cross-Checking Symptoms with Conditions, Effective Configuration, and Library Versions
+# Cross-checking symptoms with conditions, env, and library versions
 
 ## 1. Why Are Three Sources of Evidence Needed?
 

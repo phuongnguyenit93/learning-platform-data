@@ -1,4 +1,4 @@
-# The Transactional Outbox Pattern for Data Changes and Message Publishing
+# Transactional outbox pattern for reliable state changes and messaging
 
 A business operation often needs to both update a database and send a message to another system. For example: creating an order in Spring Data JPA and emitting an `OrderPlaced` event for inventory, payment, or notification services to process next.
 
