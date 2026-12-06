@@ -39,7 +39,10 @@ YAML chính thức và dọn staging. Không dùng Google Sheets hoặc Gradle.
 1. Đọc `GENERAL_AGENT_RULES.md` và rules chung về Worker/QA/ownership phù hợp,
    cùng `STEP_6_NEW.md` và `worker/STEP_6_WORKER_NEW.md`. Phân công NORMAL
    tối đa 3 Worker theo pool hiện hành, SPECIAL chỉ theo chỉ định người dùng;
-   một chapter/Worker/lượt, ưu tiên reuse Worker SLEEPING.
+   một chapter/Worker/lượt, ưu tiên reuse Worker SLEEPING và **bắt buộc rolling
+   dispatch (`WAIT_ANY`, CẤM `WAIT_ALL`)**: hễ bất kỳ Worker nào xong một chapter
+   và Prime QA xong, giao ngay chapter kế tiếp cho chính Worker đó trong khi các
+   Worker khác vẫn đang chạy; không chờ hết cả đợt mới giao tiếp.
 2. Xác minh đúng `<MODULE_LOCATION>` nằm trong `learning-platform-data/module/`,
    `module_activate.json.isModule = true`, có `module-info.json`; chọn một
    ngôn ngữ đã được module khai báo ở `MODULE_LANGUAGE.VALUE`.

@@ -162,7 +162,7 @@ Start-Sleep -Seconds $heartbeatDelaySeconds
 Write-Output '[HEARTBEAT] orchestration wake-up'
 ```
 
-`120` above is illustrative, not a default or required cadence. This is only a wake-up/checkpoint mechanism. After it returns, Prime must re-evaluate actual work state and choose the next interval again; it must not blindly repeat the same wait if the execution has completed, failed, changed phase, or become unknown.
+`$heartbeatDelaySeconds` above is illustrative, not a default or required cadence. **Do not** use a large fixed sleep (such as `120`s) while rolling-dispatch workers finish fast and sit `SLEEPING` waiting for the timer. When polling is needed because the host lacks per-worker event wakeup, choose a short adaptive wait and check on the **first** completed worker (`WAIT_ANY`). After it returns, Prime must re-evaluate actual work state and choose the next interval again; it must not blindly repeat the same wait if the execution has completed, failed, changed phase, or become unknown.
 
 Forbidden heartbeat behavior:
 
@@ -179,25 +179,32 @@ restarting work whose previous state has not been verified
 
 ---
 
-## 6. Prime waiting for workers
+## 6. Prime waiting for workers (Rolling Dispatch — `WAIT_ANY`, never `WAIT_ALL`)
 
-When Prime has dispatched work and currently has no safe authoring/review assignment of its own, Prime remains the scheduler.
+When Prime has dispatched work and still has `PENDING` items in independent-task STEPs (such as STEP 4 NEW, STEP 6 NEW, STEP 11), **any `SLEEPING`/idle worker IS an immediate eligible task for Prime**. Prime must **never** enter a heartbeat wait or stop while any worker in the pool is `SLEEPING` and `PENDING` items remain.
+
+- **Drain all `SLEEPING`/finished workers first:** Whenever Prime checks the pool or receives a wakeup, verify and accept results from **every** finished worker, and immediately dispatch the next `PENDING` item to **every** `SLEEPING` worker before waiting again.
+- **`WAIT_ANY`, never `WAIT_ALL`:** Prime enters a wait state **only when 100% of active-pool workers are `RUNNING`/`ACTIVE`** (or when `PENDING == 0`), and exits wait as soon as **at least one** worker finishes (`ANY`), never waiting for the entire batch of `N` workers to finish together.
 
 Use:
 
 ```text
-worker work dispatched
+pool check / wakeup
         ↓
-Prime has no eligible immediate task
+any worker SLEEPING/finished with pending work?
+   ├─ YES → verify/readback ALL finished workers now
+   │        → dispatch next PENDING task to EACH SLEEPING worker now
+   │        → loop back until ALL pool workers are RUNNING or PENDING == 0
+   └─ NO (all pool workers RUNNING, or waiting for final drain)
         ↓
-arm / perform bounded heartbeat wait
+arm / perform bounded heartbeat wait (prefer event wakeup / wait-any)
         ↓
-heartbeat deadline
+heartbeat deadline / wakeup
         ↓
 read available worker/supervisor state without sending a new worker prompt
         ↓
-worker result available?
-   ├─ YES → process result immediately
+at least 1 worker result available (WAIT_ANY)?
+   ├─ YES → process & immediately reassign that worker (do NOT wait for others)
    └─ NO  → confirmed alive? heartbeat and continue
 ```
 

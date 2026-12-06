@@ -45,6 +45,14 @@ Nếu Worker khác đang sở hữu bài → BLOCKER.
 
 ## W1 — Preflight
 
+Kiểm tra **cả hai đường dẫn tuyệt đối `INFO` và `MARKDOWN`** do Prime giao đều có đủ
+prefix `<MODULE_LOCATION>/content/knowledge/<LANG>/<N>.<chapter-slug>/<lesson-slug>.{yml,md}`
+(thư mục chương có tiền tố số thứ tự `1.`, `2.`, ...) và **đều đã tồn tại sẵn trên đĩa**
+(do STEP 3 NEW tạo sẵn). Nếu `INFO` hoặc `MARKDOWN` không tồn tại trên đĩa hoặc
+sai/thiếu prefix thư mục → báo ngay `BLOCKER: INVALID_INFO_FILE`, **tuyệt đối
+không tự tạo file `.md`/`.yml` mới** tại đường dẫn sai và không đọc các file khác
+để tự suy đoán.
+
 Đọc file YAML trước. **STEP 3 NEW sinh đúng ba field**:
 
 ```yaml
